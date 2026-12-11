@@ -62,3 +62,11 @@ test("guard, recovery and stagger do not run tactical movement",()=>{
   t.tactics.recoverUntil=0;t.stagger=5;
   assert.equal(groundTitanMovement(t,4,[0,0,200],200,-1).speed,0);
 });
+
+test("short safe direct approach is not diverted just because the hero is ahead",()=>{
+  const t=make();
+  const p=planGroundMovement(t,0,[0,0,145],145,yaw=>Math.abs(angle(yaw))<.1?48:100);
+  assert.equal(p.mode,"approach");
+  assert.equal(p.travelYaw,0);
+  assert.ok(p.speed>0);
+});

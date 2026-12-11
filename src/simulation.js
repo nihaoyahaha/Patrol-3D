@@ -1199,7 +1199,7 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
   if(plan?.tactical){
     noteGroundTravel(t.tactics.movement,time,dt,travel,plan);
     // Do not accumulate velocity against a solid wall.
-    if(travelSpeed<2&&plan.demand>0)t.tacticalVelocity=[0,0,0];
+    if(travelSpeed<2&&t.speed>8&&plan.demand>0){t.tacticalVelocity=[0,0,0];t.speed=0;}
   }
   t.walk=mix(t.walk,smooth(4,marchSpeed!==null?26:90,travelSpeed),response(8.1,dt));
   for(const foot of t.feet)foot.pitch=0;

@@ -18,9 +18,9 @@ export function movementPausesAttack(move,time){
 
 // Query clearance in world units along a heading; the callback samples the
 // same terrain/roof obstacle field as physical movement. No global teleport.
-export function chooseGroundRoute(wanted,preferred,clearance){
+export function chooseGroundRoute(wanted,preferred,clearance,directMinimum=72){
   const direct=clearance(wanted);
-  if(direct>=72)return {yaw:angle(wanted),clear:direct};
+  if(direct>=directMinimum)return {yaw:angle(wanted),clear:direct};
   let best={yaw:angle(wanted),clear:direct,score:direct};
   for(const offset of [.55,-.55,1.05,-1.05,1.57,-1.57,2.3,-2.3,Math.PI]){
     const yaw=angle(wanted+offset),clear=clearance(yaw);
@@ -85,7 +85,10 @@ export function planGroundMovement(titan,time,delta,dist,clearance=()=>100){
   const changed=mode!==move.mode;
   if(demand>0&&(changed||move.routeYaw===null||time>=move.routeAt||
       Math.abs(angle(wanted-move.routeWanted))>.46)){
-    const route=chooseGroundRoute(wanted,mode==="escape"?move.escapeSide:move.side,clearance);
+    // Near the duel gap, a short clear path is enough for a controlled
+    // approach. Longer probes would otherwise mistake the hero for a wall.
+    const minimum=(mode==="approach"||mode==="hold")&&dist<185?24:72;
+    const route=chooseGroundRoute(wanted,mode==="escape"?move.escapeSide:move.side,clearance,minimum);
     move.routeYaw=route.yaw;move.routeClear=route.clear;move.routeWanted=wanted;
     move.routeAt=time+groundMoveConfig.routeInterval;
   }
