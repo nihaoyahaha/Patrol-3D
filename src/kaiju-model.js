@@ -1,3 +1,4 @@
+import {rageGlow} from "./titan-rage.js";
 import * as THREE from "three";
 import {transformPart} from "./models.js";
 import {clamp,smooth} from "./math.js";
@@ -31,14 +32,15 @@ export function importedKaijuController(scene,source){
   geometry.setAttribute("skinWeight",new THREE.BufferAttribute(weights,4));
   geometry.setAttribute("chargeOrder",new THREE.BufferAttribute(chargeOrder,1));
   const material=node.material.clone();
-  const charge={value:0},night={value:0},defeat={value:0},overload={value:0};
+  const charge={value:0},night={value:0},defeat={value:0},overload={value:0},rage={value:0};
   material.onBeforeCompile=shader=>{
     shader.uniforms.dorsalCharge=charge;
     shader.uniforms.nightDorsal=night;
     shader.uniforms.dorsalFade=defeat;
     shader.uniforms.dorsalOverload=overload;
+    shader.uniforms.dorsalRage=rage;
     shader.vertexShader="attribute float chargeOrder; varying float vChargeOrder;\n"+shader.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nvChargeOrder=chargeOrder;");
-    shader.fragmentShader="uniform float dorsalCharge,nightDorsal,dorsalFade,dorsalOverload; varying float vChargeOrder;\n"+shader.fragmentShader.replace(
+    shader.fragmentShader="uniform float dorsalCharge,nightDorsal,dorsalFade,dorsalOverload,dorsalRage; varying float vChargeOrder;\n"+shader.fragmentShader.replace(
       "#include <color_fragment>",
       `#include <color_fragment>
       float pink=smoothstep(.027,.135,diffuseColor.r-diffuseColor.g)
@@ -48,7 +50,8 @@ export function importedKaijuController(scene,source){
       "#include <emissivemap_fragment>",
       `#include <emissivemap_fragment>
       float sweep=smoothstep(vChargeOrder*.73,vChargeOrder*.73+.20,dorsalCharge);
-      vec3 dorsalHue=mix(vec3(2.9,.31,1.27),vec3(1.64,.42,3.25),dorsalOverload);
+      vec3 dorsalHue=mix(mix(vec3(2.9,.31,1.27),vec3(1.64,.42,3.25),dorsalOverload),vec3(3.8,.31,.035),dorsalRage);
+       totalEmissiveRadiance+=vec3(.55,.055,.008)*dorsalRage*(1.-dorsalFade);
       totalEmissiveRadiance+=pink*(1.-dim)*(sweep*(1.+nightDorsal*.44)+nightDorsal*.21)*dorsalHue;`);
   };
   material.customProgramCacheKey=()=>"patrol-imported-kaiju";
@@ -89,7 +92,8 @@ export function importedKaijuController(scene,source){
     rim(sim.tokyoActive);
     actor.position.y=-(sim.titan.introDepth||0);
     articulate(sim.titan.rig.list);
-    charge.value=sim.titan.rig.charge||0;
+    rage.value=rageGlow(sim.titan.rage,sim.titan.attack,sim.phaseOf(sim.titan.attack),sim.time,sim.groundCombat);
+    charge.value=Math.max(sim.titan.rig.charge||0,rage.value*.82);
     overload.value=sim.titan.rig.dorsal||0;
     defeat.value=sim.titan.dead<0?0:smooth(.41,3.42,sim.time-sim.titan.dead);
     const flash=clamp((sim.titan.flash-sim.time)*10,0,1);

@@ -4,16 +4,17 @@ import {rushAttack,rushLock,rushMotion} from "./titan-melee.js";
 import {BREATH_LOCK} from "./titan-cues.js";
 import {closeAttacks,closeCandidates,isCloseAttack,frontApproach} from "./titan-close.js";
 import {createGroundMovement,cancelGroundManeuver,planGroundMovement} from "./titan-movement.js";
+import {titanPhases,redPulse} from "./titan-rage.js";
 
-const recovery={tail:.97,rush:1.16,breath:1.03,dorsal:1.62,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.recovery]))};
-const cooldown={tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.cooldown]))};
+const recovery={tail:.97,rush:1.16,breath:1.03,dorsal:1.62,redPulse:redPulse.recovery,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.recovery]))};
+const cooldown={tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown,redPulse:redPulse.cooldown,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.cooldown]))};
 export const titanGuard={windup:.16,hold:.64,recovery:.44,cooldown:6.5,damageScale:.35,frontAngle:1.02,
   pressureWindow:4,requiredHits:2,range:158};
 
 export function createTitanTactics(time){
   return {ready:Object.fromEntries(Object.keys(cooldown).map(kind=>[kind,time])),last:null,
     recoverUntil:time,stepAt:time+.85,stepUntil:time,stepSide:1,
-    history:[],decision:null,movement:createGroundMovement(time),
+    history:[],decision:null,movement:createGroundMovement(time),combatPhase:"normal",
     guardAt:-Infinity,guardHitAt:-Infinity,meleePressure:0,lastMeleeHit:-Infinity};
 }
 
@@ -50,10 +51,11 @@ export function tryTitanGuard(state,{time,dist,bearing,contactIn}){
   return true;
 }
 
-export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearBreath,canDorsal,clearRush}){
+export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearBreath,canDorsal,clearRush,canPulse=false}){
   if(time<state.recoverUntil){state.decision={at:time,reason:"recovering",scores:[]};return null;}
   const abs=Math.abs(bearing),ready=kind=>time>=state.ready[kind];
   const options=closeCandidates(dist,height,bearing,ready);
+  if(canPulse&&state.combatPhase==="rage")options.push(["redPulse",20]);
   if(ready("tail")&&dist<251&&height<137&&(abs>.49||dist<165)){
     options.push(["tail",3.44+.83*smooth(.45,1.65,abs)]);
   }
@@ -69,7 +71,8 @@ export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearB
   state.history=state.history.filter(entry=>time-entry.at<=12).slice(-6);
   const ranked=options.map(([kind,raw])=>{
     const penalty=state.history.filter(e=>e.kind===kind).reduce((sum,e)=>sum+(e.outcome==="hit"?.12:.28),0);
-    return {kind,score:raw-Number(kind===state.last)*.9-Math.min(.7,penalty),blocked:false};
+    const aggression=state.combatPhase==="rage"?({claw:.30,bite:.34,rush:.24,breath:.32,dorsal:.28}[kind]??0):state.combatPhase==="pressure"?({rush:.15,claw:.15,bite:.15}[kind]??0):0;
+    return {kind,score:raw+aggression-Number(kind===state.last)*.9-Math.min(.7,penalty),blocked:false};
   }).sort((a,b)=>b.score-a.score);
   state.decision={at:time,reason:"no eligible skill",scores:ranked};
   for(const option of ranked){
@@ -85,7 +88,7 @@ export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearB
 
 export function beginTitanAttack(state,kind,time){
   cancelGroundManeuver(state.movement,time);
-  state.ready[kind]=time+cooldown[kind];
+  state.ready[kind]=time+cooldown[kind]*(titanPhases[state.combatPhase]?.cooldown??1);
   state.last=kind;
   state.stepUntil=time;
 }
@@ -96,7 +99,7 @@ export function recordTitanOutcome(state,kind,time,outcome){
 }
 export function finishTitanAttack(state,kind,time,hit,blocked=false){
   recordTitanOutcome(state,kind,time,hit?"hit":blocked?"blocked":"miss");
-  const pause=recovery[kind]+(hit?0:.27);
+  const pause=recovery[kind]*(kind==="redPulse"?1:titanPhases[state.combatPhase]?.recovery??1)+(hit?0:.27);
   state.recoverUntil=time+pause;
   state.stepAt=state.recoverUntil+.38;
   state.movement.nextManeuver=Math.max(state.movement.nextManeuver,state.recoverUntil+.10);

@@ -1,3 +1,4 @@
+import {rageGlow} from "./titan-rage.js";
 import {importedKaijuController} from "./kaiju-model.js";
 import {riggedKaijuController} from "./kaiju-rigged.js";
 import * as THREE from "three";
@@ -213,6 +214,7 @@ function bodyControllers(scene,source){
     titan.visible=sim.titanVisible;
     if(!titan.visible)return;
     const rig=sim.titan.rig, flash=clamp((sim.titan.flash-sim.time)*10,0,1);
+    const rage=rageGlow(sim.titan.rage,sim.titan.attack,sim.phaseOf(sim.titan.attack),sim.time,sim.groundCombat);
     rig.list.forEach((pose,i)=>{
       if(!pool[i]){
         const group=normalizePart(source.getObjectByName(pose.part).clone(true));
@@ -238,7 +240,8 @@ function bodyControllers(scene,source){
       for(const {mat,emission,power,energy} of surfaces){
         mat.emissive.copy(emission).lerp(white,flash*.12);
         const dorsal=pose.part==="fin"?(sim.tokyoActive?.55:0)+.7*pose.energy+smooth(.32,.95,pose.energy)*4.7:pose.energy*1.05;
-        mat.emissiveIntensity=flash*.10+(energy?power+dorsal:power);
+        if(rage>0)mat.emissive.lerp(new THREE.Color(0xff3b12),rage);
+        mat.emissiveIntensity=flash*.10+(energy?power+dorsal:power)+rage*(pose.part==="fin"?2.1:.20);
       }
     });
   }

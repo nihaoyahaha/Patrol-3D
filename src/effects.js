@@ -390,11 +390,11 @@ export function createEffects(scene){
   function groundWaves(sim,eye,t){
     for(const wave of sim.shockwaves){
       const age=t-wave.t,opacity=1-smooth(.15,wave.life,age),origin=wave.p;
-      const radius=8+wave.speed*age;
+      const radius=Math.min(wave.maxRadius??Infinity,8+wave.speed*age);
       pulseRing(origin,radius,(x,z)=>[x,0,z],62,(p,q,i)=>{
         const h=a=>[a[0],Math.max(.7,sim.ground(a[0],a[2])+1.3)+2.6+Math.sin(i*4.1+t*41)*1.6,a[2]];
-        const tint="#fff3be";
-        const a=h(p);ribbon.segment(a,h(q),2.5,2.1,tint,opacity*(.52+i%3*.13),eye,2.6);
+        const tint=wave.color??"#fff3be";
+        const a=h(p);ribbon.segment(a,h(q),wave.redPulse?9:2.5,wave.redPulse?6:2.1,tint,opacity*(.52+i%3*.13),eye,wave.redPulse?4.5:2.6);
         if(i%3===0){
           const dust=blend(a,origin,.04+.016*(i%5));dust[1]=a[1]+Math.max(1,6+7*Math.sin(i));
           smoke.emit(dust,8+age*21,"#bd9576",opacity*.57,1);
@@ -874,7 +874,14 @@ export function createEffects(scene){
     const a=sim.titan.attack;if(!a)return;
     if(a.spec.kind==="dorsal"||a.spec.kind==="rush")return;
     const phase=sim.phaseOf(a),cue=titanCue(a.spec.kind,phase,a.ground);
-    if(a.spec.kind==="breath"&&phase<0){
+    if(a.spec.kind==="redPulse"&&phase<0){
+      const origin=sim.titan.base,charge=smooth(-a.spec.wind,0,phase);
+      pulseRing(origin,a.spec.range,(x,z)=>[x,0,z],72,(p,q)=>{
+        const h=v=>[v[0],Math.max(.7,sim.ground(v[0],v[2])+2),v[2]];
+        ribbon.segment(h(p),h(q),2+charge*2.5,2,"#ff5732",.48+.36*charge,eye,3.1);
+      });
+      light.emit(sim.titan.rig.focus,10+charge*14,"#ff4925",.4+charge*.5,4.2);
+    }else if(a.spec.kind==="breath"&&phase<0){
       const at=sim.titan.rig.mouth,charge=smooth(0,a.spec.wind,t-a.start);
       light.emit(at,5+charge*6,"#ff697e",.43+charge*.51,2.8);
     }else if(a.spec.kind==="tail"&&(!a.ground||phase<0)){

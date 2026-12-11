@@ -3,6 +3,7 @@ import {dorsalBow,dorsalCharge} from "./titan-dorsal.js";
 import {titanGuardPose} from "./titan-tactics.js";
 import {rushEnd,rushMotion,tailLag,tailTurn} from "./titan-melee.js";
 import {closePose} from "./titan-close.js";
+import {redPulsePose} from "./titan-rage.js";
 
 export const MODEL_SCALE=280, MODEL_DEPTH_OFFSET=.047;
 export function airBreathAngles(direction,bodyYaw){
@@ -99,7 +100,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const a=t.attack||(release>0?t.releasing.attack:null),strength=t.attack?1:release;
   if(!t.attack&&a)phase=a.spec.kind==="rush"?rushEnd(a)+time-t.releasing.at:
     a.spec.strike+(a.ground&&a.spec.kind==="tail"?time-t.releasing.at:0);
-  const yaw=t.yaw,close=closePose(a?.spec.kind,phase,a?.side);
+  const yaw=t.yaw,close=closePose(a?.spec.kind,phase,a?.side),pulse=redPulsePose(a?.spec.kind,phase)*strength;
   const breath=Math.sin(time*1.42),stride=Math.sin(t.stride)*t.walk;
   const turn=clamp(t.turnRate||0,-1,1);
   const weight=t.walk;
@@ -116,7 +117,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const guard=titanGuardPose(t,time);
   const travelSpeed=Math.hypot(t.velocity[0],t.velocity[2]);
   const runningLean=a?0:.057*smooth(72,165,travelSpeed);
-  const bodyPitch=t.terrainPitch+.22*reaction+.14*rear-.23*bow-.08*guard-chargeLean-runningLean-.20*close.bite-.09*close.stomp;
+  const bodyPitch=t.terrainPitch+.22*reaction+.14*rear-.23*bow-.08*guard-chargeLean-runningLean-.20*close.bite-.09*close.stomp+.13*pulse;
   const roll=(a?.side??0)*.12*tailLoad*(1-2*smooth(.08,.66,phase))+.10*(close.left-close.right);
   const bodyYaw=yaw+.053*stride;
   const frame=axes(bodyYaw,bodyPitch,roll+.038*stride);
@@ -132,7 +133,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const airAim=breathing&&!a.ground?airBreathAngles(a.dir,bodyYaw):null;
   const aimedPitch=airAim?.pitch??clamp(commandedPitch-(a?.breathAim?0:.12),-.57,.61);
   const naturalPitch=t.terrainPitch*(1-aimWeight)+aimedPitch*aimWeight+.16*charge*(1-charge)+.56*rear+.34*reaction;
-  const pitch=mix(naturalPitch,commandedPitch,raidPose)-.66*bow-.14*guard-chargeLean*.84-.65*close.bite;
+  const pitch=mix(naturalPitch,commandedPitch,raidPose)-.66*bow-.14*guard-chargeLean*.84-.65*close.bite+.28*pulse;
   const headYaw=airAim?bodyYaw+airAim.turn*aimWeight:yaw+clamp(angle(aim-yaw),-.72,.72);
   const neckYaw=angle(headYaw-yaw)*(airAim?1:raidPose);
   const neckPitch=(pitch-t.terrainPitch)*raidPose;
@@ -150,7 +151,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   };
   const head=axes(headYaw,pitch,roll);
   const pivot=add(neckOrigin,local(sub(skull,neckBase),neckFrame)),jaw=add(pivot,local(sub(hinge,skull),head));
-  const jawPitch=pitch+.29-charge*.36-.70*rear-.63*close.jaw+Math.sin(time*2.8)*.028;
+  const jawPitch=pitch+.29-charge*.36-.70*rear-.63*close.jaw-.40*pulse+Math.sin(time*2.8)*.028;
   const jawAxes=axes(headYaw,jawPitch,roll);
   list.push({part:"head",p:pivot,b:head},{part:"jaw",p:jaw,b:jawAxes});
   const mouth=add(pivot,local(sub(mouthSocket,skull),head));

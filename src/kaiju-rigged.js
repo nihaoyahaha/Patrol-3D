@@ -4,6 +4,7 @@ import {clamp,mix,smooth} from "./math.js";
 import {dorsalCharge,dorsalFan} from "./titan-dorsal.js";
 import {titanGuardPose} from "./titan-tactics.js";
 import {closePose} from "./titan-close.js";
+import {rageGlow,redPulsePose} from "./titan-rage.js";
 import {addActorRim} from "./tokyo-night-look.js";
 import {airBreathAngles,footAnchor} from "./kaiju-profile.js";
 
@@ -67,7 +68,7 @@ export function riggedKaijuController(scene,gltf){
     return [-offset.x,0,offset.z];
   });
 
-  const energy={value:0},defeat={value:0};
+  const energy={value:0},defeat={value:0},rage={value:0};
   const positions=mesh.geometry.attributes.position;
   const sequence=new Float32Array(positions.count),sample=new THREE.Vector3();
   for(let i=0;i<sequence.length;i++){
@@ -84,12 +85,14 @@ export function riggedKaijuController(scene,gltf){
   material.onBeforeCompile=shader=>{
     shader.uniforms.kaijuEnergy=energy;
     shader.uniforms.kaijuDefeat=defeat;
+    shader.uniforms.kaijuRage=rage;
     shader.vertexShader=("attribute float dorsalSequence; varying float vDorsalSequence;\n"+shader.vertexShader)
       .replace("#include <begin_vertex>","#include <begin_vertex>\nvDorsalSequence=dorsalSequence;");
-    shader.fragmentShader=("uniform float kaijuEnergy,kaijuDefeat; varying float vDorsalSequence;\n"+shader.fragmentShader)
+    shader.fragmentShader=("uniform float kaijuEnergy,kaijuDefeat,kaijuRage; varying float vDorsalSequence;\n"+shader.fragmentShader)
       .replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
         float charge=smoothstep(vDorsalSequence*.72,vDorsalSequence*.72+.22,kaijuEnergy);
-        totalEmissiveRadiance*=mix(.52+charge*3.3,.04,kaijuDefeat);`);
+        totalEmissiveRadiance*=mix(.52+charge*3.3,.04,kaijuDefeat);
+        totalEmissiveRadiance+=vec3(1.0,.105,.018)*kaijuRage*(.15+.65*charge)*(1.-kaijuDefeat);`);
   };
   material.customProgramCacheKey=()=>"patrol-rigged-kaiju";
   const rim=addActorRim([material],.48);
@@ -200,6 +203,7 @@ export function riggedKaijuController(scene,gltf){
     const release=attack?1:titan.releasing?1-smooth(0,titan.releasing.duration??.42,time-titan.releasing.at):0;
     const breath=active?.spec.kind==="breath";
     const close=closePose(active?.spec.kind,active?age-active.spec.wind:-1,active?.side);
+    const pulse=redPulsePose(active?.spec.kind,active?age-active.spec.wind:-1)*release;
     const breathReach=breath?smooth(active.spec.wind*.20,active.spec.wind*.95,age)*release:0;
     const attackPose=active?smooth(0,Math.min(.54,active.spec.wind),age)*release:0;
     const guard=titanGuardPose(titan,time);
@@ -271,7 +275,7 @@ export function riggedKaijuController(scene,gltf){
       }
       look(neck,axes.neck,target,Math.max(weight*.34,close.bite*.8));
       look(head,axes.head,target,Math.max(weight,close.bite));
-      look(jaw,axes.jaw,target.clone().setY(target.y-.06-close.jaw*.65),Math.max(guard*.45,close.jaw,close.bite));
+      look(jaw,axes.jaw,target.clone().setY(target.y-.06-close.jaw*.65-pulse*.55),Math.max(guard*.45,close.jaw,close.bite,pulse));
     }
     actor.updateMatrixWorld(true);
     const upperLip=mesh.getVertexPosition(upperLipVertex,new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
@@ -325,7 +329,8 @@ export function riggedKaijuController(scene,gltf){
     actor.position.y=poseHeight-(titan.introDepth||0);
     rim(sim.tokyoActive);
     const charge=attack?.spec.kind==="dorsal"?dorsalCharge(sim.time-attack.start):titan.rig.charge??0;
-    energy.value=Math.max(charge,.45*clamp((titan.flash-sim.time)*9,0,1));
+    rage.value=rageGlow(titan.rage,attack,sim.phaseOf(attack),sim.time,sim.groundCombat);
+    energy.value=Math.max(charge,rage.value*.82,.45*clamp((titan.flash-sim.time)*9,0,1));
     defeat.value=titan.dead<0?0:smooth(.30,2.9,sim.time-titan.dead);
   }
   return {pose,update,footAnchors};

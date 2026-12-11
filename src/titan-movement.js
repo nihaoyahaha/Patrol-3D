@@ -1,4 +1,5 @@
 import {angle,clamp,mix,smooth} from "./math.js";
+import {titanPhases} from "./titan-rage.js";
 
 export const groundMoveConfig={gap:92,close:116,mid:190,far:260,routeInterval:.18,stuckTime:.90,escapeTime:1.30};
 export function createGroundMovement(time){
@@ -92,6 +93,7 @@ export function planGroundMovement(titan,time,delta,dist,clearance=()=>100){
     move.routeYaw=route.yaw;move.routeClear=route.clear;move.routeWanted=wanted;
     move.routeAt=time+groundMoveConfig.routeInterval;
   }
+  demand*=titanPhases[state.combatPhase]?.speed??1;
   move.mode=mode;move.reason=reason;move.demand=demand;
   move.blocked=demand>0&&move.routeClear<24;
   const speed=move.blocked?0:demand*mix(.35,1,smooth(24,72,move.routeClear));

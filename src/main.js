@@ -1,3 +1,4 @@
+import {titanPhases} from "./titan-rage.js";
 import {loadHeightfield} from "./heightfield.js";
 import {createSimulation} from "./simulation.js";
 import {createRenderer} from "./renderer.js";
@@ -141,7 +142,9 @@ function refresh(sim){
   ui.boss.style.setProperty("--hp",hp/maxHp);ui.boss.style.setProperty("--lag",lag/maxHp);
   ui.boss.classList.toggle("firing",Boolean(attack&&!attack.raid&&phase>=0));
   ui.boss.querySelector(".meter").setAttribute("aria-valuenow",String(percent));
-  write("boss-percent",percent+"%");
+  const rage=sim.titan.rage,phaseLabel=sim.groundCombat?titanPhases[rage.phase].label:"";
+  write("boss-percent",percent+"%"+(phaseLabel&&rage.phase!=="normal"?" · "+phaseLabel:""));
+  ui.boss.classList.toggle("rage",sim.groundCombat&&rage.phase==="rage");
   const cue=attack?titanCue(attack.spec.kind,phase,attack.ground):null;
   const recovering=sim.groundCombat&&sim.time<sim.titan.tactics.recoverUntil&&sim.titan.releasing?.attack.ground;
   const defense=sim.groundCombat?(screenTouch?"向下拖动防御":"按住 ← 防御"):"立即规避";
@@ -154,7 +157,9 @@ function refresh(sim){
   const giantBreathWarning=sim.groundCombat&&attack?.ground&&attack.spec.kind==="breath"&&phase>=-BREATH_LOCK?
     "原子吐息 · 锁定巨人，格挡或寻找掩体":"";
   const stompWarning=attack?.spec.kind==="stomp"?"重踏震地 · "+(phase<0?"抬脚预警，准备跳跃或格挡":"冲击波 · 跳跃或格挡"):"";
-  const attackWarning=stompWarning||dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
+  const pulseWarning=attack?.spec.kind==="redPulse"?(phase<0?"红莲能量脉冲 · "+Math.max(0,-phase).toFixed(1)+" 秒 · 远离红圈或格挡":"红莲冲击波 · 跳跃或格挡"):"";
+  const rageWarning=sim.groundCombat&&rage.phase==="rage"&&sim.time-rage.enteredAt<1.8?"巨兽进入红莲狂暴":"";
+  const attackWarning=pulseWarning||stompWarning||dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
     (phase<0?"巨兽正蓄力袭城":"巨兽正在破坏街区 · 原子吐息"):attack?attack.spec.label+" · "+(
     cue==="locked"?"已锁线，"+defense:
     cue==="rush"?"方向已锁定，"+defense:
@@ -169,7 +174,7 @@ function refresh(sim){
   const airStatus=air&&sim.armed?(sim.airProvoked?"巨兽已被激怒":
     sim.tokyoActive?"巨兽正在破坏街区 · 命中后会反击":"巨兽尚未锁定战机"):"";
   write("warning",!alive?"目标已消灭":sim.giant.clash?"光线对波 · 连按 Z 压制 "+Math.round(sim.giant.pressure*100)+"%":
-    blockNotice||attackWarning||guardNotice||(sim.giantHoldingGuard?"原地防御":sim.giantGuarding?"后退防御":airStatus));
+    blockNotice||attackWarning||guardNotice||rageWarning||(sim.giantHoldingGuard?"原地防御":sim.giantGuarding?"后退防御":airStatus));
   return {touch:screenTouch,warningBottom:sim.enRoute?85:attack?95:75};
 }
 
@@ -197,6 +202,7 @@ export const boot=(async ()=>{
       "Titan AI | "+d.mode+" / "+d.state+" / "+(d.skill??"-"),
       "dist "+d.dist.toFixed(0)+" | angle "+(d.bearing*180/Math.PI).toFixed(0)+"° | speed "+(d.speed??0).toFixed(1),
       "phase "+d.phase.toFixed(2)+" | recovery "+d.recover.toFixed(2),
+      "boss phase "+d.rage.phase+" | pulse "+(d.rage.pulseFired?"fired":d.rage.pulseSpent?"spent":"available in rage"),
       "move "+d.movement.mode+" | "+d.movement.reason,
       "actual "+d.movement.actual.toFixed(1)+" | blocked "+d.movement.blocked+" | stuck "+d.movement.stuck.toFixed(2)+" | escapes "+d.movement.escapes,
       "CD "+Object.entries(d.cooldown).map(([k,v])=>k+":"+v.toFixed(1)).join(" "),
