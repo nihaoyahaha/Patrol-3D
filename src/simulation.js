@@ -23,7 +23,8 @@ import {groundTailAttack,rushAttack,rushBrakeAt,rushCarryTime,rushContact,rushEn
 import {dorsalAimRay,dorsalAttack,dorsalBow,dorsalCameraLead,dorsalCharge,dorsalCooldown,dorsalFan,dorsalFinPower,
   dorsalFrontDistance,dorsalOrigin,dorsalPlantTime,dorsalShotProgress,dorsalTargetBearing,dorsalTurnEnd} from "./titan-dorsal.js";
 import {beginTitanAttack,chooseTitanAttack,createTitanTactics,finishTitanAttack,groundTitanMovement,
-  noticeTitanMelee,titanGuard,titanGuardPhase,titanGuardPose,tryTitanGuard} from "./titan-tactics.js";
+  noticeTitanMelee,titanGuard,titanGuardPhase,titanGuardPose,tryTitanGuard,recordTitanOutcome} from "./titan-tactics.js";
+import {trackGroundBreath,titanHitReaction,titanState} from "./titan-ai-policy.js";
 
 import {createGiantCamera} from "./giant-camera.js";
 
@@ -1553,8 +1554,8 @@ function startTitanDetonation(){
   t.dead=time;
   const giantStanding=hasStanding&&giant.phase==="giant"?{startY:giant.p[1],settled:false}:null;
   t.detonation={center,surface,lobes,burned:false,giantStanding};
-  t.attack=t.releasing=breathBeam=null;
-  dorsalRays.length=0;
+  clearTitanAttack();
+  t.tactics.guardAt=-Infinity;
   transition=null;
 }
 function tickTitanDetonation(motion,previousOrbs){
@@ -1662,9 +1663,14 @@ function hitAircraftWithBeam(attack,{from,end},radius){
   attack.hit=struck(TITAN_DAMAGE[attack.spec.kind].flight);
   return attack.hit&&flight.hp===0;
 }
-function endAttackPhase(){
+function clearTitanAttack(){
   titan.attack=titan.releasing=breathBeam=null;
-  dorsalRays.length=missiles.length=gunShots.length=0;
+  dorsalRays.length=0;
+}
+function endAttackPhase(){
+  clearTitanAttack();
+  titan.tactics.guardAt=-Infinity;
+  missiles.length=gunShots.length=0;
   transition=bodyEscape=null;
   giantCamera.reset();
   resetButtons();
@@ -1960,10 +1966,15 @@ function knockTitan(damage,spot,force){
   const t=titan;
   hurtTitan(damage,spot);
   t.flash=time+.12;t.woundPoint=spot.slice();
-  t.stagger=time+.28+force*.002;t.impactAt=time;t.impactForce=clamp(force/230,.25,1.3);
-  t.knock=mul(unit([t.base[0]-giant.p[0],0,t.base[2]-giant.p[2]]),force);
-  if(t.dead<0&&force>=125){
-    t.attack=null;t.releasing=null;t.next=time+.75;breathBeam=null;
+  if(t.dead>=0)return;
+  const attack=t.attack,reaction=titanHitReaction(attack,phaseOf(attack),force);
+  t.impactAt=time;t.impactForce=clamp(force/230,.25,1.3)*(reaction.resisted?.35:1);
+  if(!reaction.resisted)t.stagger=time+.28+force*.002;
+  t.knock=mul(unit([t.base[0]-giant.p[0],0,t.base[2]-giant.p[2]]),force*reaction.knockScale);
+  if(reaction.interrupt){
+    if(attack?.ground)recordTitanOutcome(t.tactics,attack.spec.kind,time,"interrupted");
+    clearTitanAttack();
+    t.next=time+.75;
     t.tactics.recoverUntil=Math.max(t.tactics.recoverUntil,t.next);
   }
   spawnBits(spot,force>180?58:37,84+force*.25,["#fffadd","#ffe75c","#ffa834","#fff19a"],.85);
@@ -2135,7 +2146,7 @@ function aimAttack(dt,dist,height){
   const shotFinished=a.breathEndsAt===undefined?
     phase>=(a.spec.kind==="rush"?rushEnd(a):a.spec.strike):time>=a.breathEndsAt;
   if(shotFinished){
-    const duration=a.ground?finishTitanAttack(t.tactics,a.spec.kind,time,a.hit):a.spec.kind==="dorsal"?.62:null;
+    const duration=a.ground?finishTitanAttack(t.tactics,a.spec.kind,time,a.hit,a.blocked):a.spec.kind==="dorsal"?.62:null;
     t.releasing={attack:a,at:time,duration};
     t.attack=null;
     t.next=time+(a.ground?duration??(dist<505?2:3.7):AIR_COUNTER_INTERVAL);
@@ -2143,7 +2154,7 @@ function aimAttack(dt,dist,height){
   }
   if(a.breathAim){
     if(a.ground){
-      a.breathAim=a.dir=unit(sub(giantBreathTarget(),t.rig.mouth));
+      a.breathAim=a.dir=trackGroundBreath(a.breathAim,unit(sub(giantBreathTarget(),t.rig.mouth)),phase,dt,BREATH_LOCK);
       return;
     }
     if(phase<-BREATH_LOCK){
@@ -2180,7 +2191,7 @@ function attackTick(dt){
   const damage=TITAN_DAMAGE[a.spec.kind];
   if(a.spec.kind==="breath"){
     const from=t.rig.mouth,aim=a.ground?sub(giantBreathTarget(),from):null;
-    const dir=aim?unit(aim):a.breathAim?t.rig.mouthForward:a.dir;
+    const dir=aim?a.breathAim:a.breathAim?t.rig.mouthForward:a.dir;
     const limit=aim?Math.min(TITAN_BREATH_RANGE,Math.hypot(...aim)):TITAN_BREATH_RANGE;
     const length=surfaceRay(from,dir,limit,true),worldHit=length<limit-.01;
     if(aim)t.rig.mouthForward=a.dir=dir;
@@ -2200,7 +2211,7 @@ function attackTick(dt){
         if(contact){
           if(giantHit(damage.giant,from,contact,!guarding)){
             if(guarding)a.blocked=true;else a.hit=true;
-            if(a.ground)a.breathEndsAt??=time+GROUND_BREATH_HOLD[guarding?"guard":"hit"];
+            if(a.ground)a.breathEndsAt??=Math.min(a.start+a.spec.wind+a.spec.strike,time+GROUND_BREATH_HOLD[guarding?"guard":"hit"]);
           }
         }
       }
@@ -3012,6 +3023,14 @@ function sweepPoint(a,k){
    get canLaunchMissile(){return canLaunchMissile()},get missileCooldownLeft(){return missileCooldownLeft()},
    get canFireGun(){return canFireGun()},get gunFiring(){return gunFiring()},get lastGunAt(){return lastGunAt},
    get airProvoked(){return mission.airProvoked},
+   get titanDebug(){
+     const target=giant.phase==="giant"?giant.p:flight.p,offset=sub(target,titan.base);
+     return {mode:giant.phase,state:titanState(titan,time,phaseOf(titan.attack),titanGuardPhase(titan.tactics,time)),
+       skill:titan.attack?.spec.kind??null,dist:Math.hypot(offset[0],offset[2]),bearing:angle(Math.atan2(offset[0],offset[2])-titan.yaw),
+       speed:titan.speed,phase:phaseOf(titan.attack),recover:Math.max(0,titan.tactics.recoverUntil-time),
+       cooldown:Object.fromEntries(Object.entries(titan.tactics.ready).map(([k,v])=>[k,Math.max(0,v-time)])),
+       decision:titan.tactics.decision,history:titan.tactics.history.slice()};
+   },
    get streetSweep(){return mission.streetSweep},atomicBursts,
    get titanVisible(){return titanVisible()},get enRoute(){return flying&&!inBattle()},
    get crossingBay(){return tokyoSortie&&mission.phase==="transit"&&ground(flight.p[0],flight.p[2])<0},

@@ -181,6 +181,26 @@ export const boot=(async ()=>{
   if(new URLSearchParams(location.search).get("mode")!=="flight")sim.restart("giant");
   const cockpit=createCockpit(ui.instruments);
   const stats={frames:0,lastFrame:0};
+  const aiDebug=new URLSearchParams(location.search).get("debugAI")==="1"?document.createElement("pre"):null;
+  let nextAiDebug=0;
+  if(aiDebug){
+    aiDebug.setAttribute("aria-label","Titan AI debug");
+    Object.assign(aiDebug.style,{position:"fixed",left:"8px",bottom:"8px",zIndex:"100",margin:"0",padding:"8px",color:"#d8f6dd",background:"rgba(0,0,0,.82)",font:"11px/1.4 monospace",pointerEvents:"none",maxWidth:"90vw",whiteSpace:"pre-wrap"});
+    document.body.append(aiDebug);
+  }
+  function drawAiDebug(){
+    if(!aiDebug||performance.now()<nextAiDebug)return;
+    nextAiDebug=performance.now()+200;
+    const d=sim.titanDebug;
+    aiDebug.textContent=[
+      "Titan AI | "+d.mode+" / "+d.state+" / "+(d.skill??"-"),
+      "dist "+d.dist.toFixed(0)+" | angle "+(d.bearing*180/Math.PI).toFixed(0)+"° | speed "+(d.speed??0).toFixed(1),
+      "phase "+d.phase.toFixed(2)+" | recovery "+d.recover.toFixed(2),
+      "CD "+Object.entries(d.cooldown).map(([k,v])=>k+":"+v.toFixed(1)).join(" "),
+      "decision "+(d.decision?.reason??"-")+" "+(d.decision?.scores.map(s=>s.kind+":"+s.score.toFixed(2)+(s.blocked?" blocked":"")).join(" ")??""),
+      "history "+d.history.map(e=>e.kind+":"+e.outcome).join(" ")
+    ].join("\n");
+  }
   let last=0,dpr=0,width=0,height=0,raf=0,running=true;
   let survey=null;
   const canSeeCanyon=()=>sim.armed&&sim.giant.phase==="flight"&&(sim.streetSweep?.hit.size??0)>=4;
@@ -224,6 +244,7 @@ export const boot=(async ()=>{
   }
   function draw(){
     resize();
+    drawAiDebug();
     const hud=refresh(sim);
     const canyon=canSeeCanyon();
     const touring=survey!==null;

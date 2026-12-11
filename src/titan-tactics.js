@@ -1,6 +1,7 @@
 import {angle,mix,smooth} from "./math.js";
 import {dorsalCooldown} from "./titan-dorsal.js";
 import {rushAttack,rushLock,rushMotion} from "./titan-melee.js";
+import {BREATH_LOCK} from "./titan-cues.js";
 
 const recovery={tail:.97,rush:1.16,breath:1.03,dorsal:1.62};
 const cooldown={tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown};
@@ -10,6 +11,7 @@ export const titanGuard={windup:.16,hold:.64,recovery:.44,cooldown:6.5,damageSca
 export function createTitanTactics(time){
   return {ready:{tail:time,rush:time,breath:time,dorsal:time},last:null,
     recoverUntil:time,stepAt:time+.85,stepUntil:time,stepSide:1,
+    history:[],decision:null,
     guardAt:-Infinity,guardHitAt:-Infinity,meleePressure:0,lastMeleeHit:-Infinity};
 }
 
@@ -46,7 +48,7 @@ export function tryTitanGuard(state,{time,dist,bearing,contactIn}){
 }
 
 export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearBreath,canDorsal,clearRush}){
-  if(time<state.recoverUntil)return null;
+  if(time<state.recoverUntil){state.decision={at:time,reason:"recovering",scores:[]};return null;}
   const abs=Math.abs(bearing),ready=kind=>time>=state.ready[kind];
   const options=[];
   if(ready("tail")&&dist<251&&height<137&&(abs>.49||dist<165)){
@@ -61,12 +63,20 @@ export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearB
   if(canDorsal&&ready("dorsal")&&dist>178&&dist<880&&height<240){
     options.push(["dorsal",3.26+.44*smooth(.53,1.55,abs)]);
   }
-  options.sort(([a,x],[b,y])=>(y-Number(b===state.last)*.9)-(x-Number(a===state.last)*.9));
-  for(const [kind] of options){
-    if(kind==="breath"&&!clearBreath()||kind==="rush"&&!clearRush())continue;
+  state.history=state.history.filter(entry=>time-entry.at<=12).slice(-6);
+  const ranked=options.map(([kind,raw])=>{
+    const penalty=state.history.filter(e=>e.kind===kind).reduce((sum,e)=>sum+(e.outcome==="hit"?.12:.28),0);
+    return {kind,score:raw-Number(kind===state.last)*.9-Math.min(.7,penalty),blocked:false};
+  }).sort((a,b)=>b.score-a.score);
+  state.decision={at:time,reason:"no eligible skill",scores:ranked};
+  for(const option of ranked){
+    const {kind}=option;
+    if(kind==="breath"&&!clearBreath()||kind==="rush"&&!clearRush()){option.blocked=true;continue;}
     const side=Math.sign(Math.abs(lateral)>7?lateral:bearing)||state.stepSide;
+    state.decision.reason="selected "+kind;
     return {kind,side};
   }
+  if(ranked.length)state.decision.reason="obstructed";
   return null;
 }
 
@@ -76,7 +86,12 @@ export function beginTitanAttack(state,kind,time){
   state.stepUntil=time;
 }
 
-export function finishTitanAttack(state,kind,time,hit){
+export function recordTitanOutcome(state,kind,time,outcome){
+  state.history.push({kind,at:time,outcome});
+  if(state.history.length>6)state.history.shift();
+}
+export function finishTitanAttack(state,kind,time,hit,blocked=false){
+  recordTitanOutcome(state,kind,time,hit?"hit":blocked?"blocked":"miss");
   const pause=recovery[kind]+(hit?0:.27);
   state.recoverUntil=time+pause;
   state.stepAt=state.recoverUntil+.38;
@@ -93,8 +108,12 @@ export function groundTitanMovement(titan,time,delta,dist,phase){
       const speed=attack.rushStopped?0:rushMotion(phase,attack.rushHitPhase).speed;
       return {yaw:steering?face:attack.rushYaw??titan.yaw,speed,turn:steering?1.14:0};
     }
-    const aim=kind==="breath";
-    return {yaw:aim?face:titan.yaw,speed:0,turn:aim?(phase<0?.86:1.35):0};
+    if(kind==="breath"){
+      const aim=attack.breathAim??attack.dir;
+      const locked=phase<0&&phase>=-BREATH_LOCK;
+      return {yaw:locked?titan.yaw:Math.atan2(aim[0],aim[2]),speed:0,turn:locked?0:phase<0?.86:.43};
+    }
+    return {yaw:titan.yaw,speed:0,turn:0};
   }
   if(titanGuardPhase(state,time))return {yaw:titan.yaw,speed:0,turn:0};
   if(time<state.recoverUntil||time<titan.stagger){
