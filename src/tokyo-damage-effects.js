@@ -1,0 +1,673 @@
+import * as THREE from "three";
+import {TOKYO,TOKYO_STRUCTURE_COUNT,TOKYO_COLLAPSE_TIME,cityRandom,tokyoRuinScale,tokyoBuildingHits} from "./tokyo-layout.js";
+import {smooth} from "./math.js";
+import {createStreetFireField,streetFireStep,streetHeatSize} from "./tokyo-street-fire.js";
+
+const grade=TOKYO.grade,buildings=TOKYO_STRUCTURE_COUNT;
+const structureRise=b=>(b.kind==="link"?b.y-grade:0)+b.h;
+const textureWidth=1024,textureHeight=Math.ceil(buildings/textureWidth);
+const maxFires=16,maxRuins=48,flameCapacity=240,smokeCapacity=360,sparkCapacity=144,concreteCapacity=128;
+const streetFireLimit=136,streetFlameLimit=192,streetSmokeLimit=62;
+const streetHazeLimit=52;
+const rubbleColors=[0x37313a,0x534850,0x65595b,0x343943,0x423c43];
+
+export function createTokyoDamageLook(streetHeat){
+  const data=new Float32Array(textureWidth*textureHeight*4);
+  const texture=new THREE.DataTexture(data,textureWidth,textureHeight,THREE.RGBAFormat,THREE.FloatType);
+  texture.needsUpdate=true;
+  const coverage=new Uint8Array(textureWidth*textureHeight);
+  const occlusion=new THREE.DataTexture(coverage,textureWidth,textureHeight,THREE.RedFormat,THREE.UnsignedByteType);
+  occlusion.needsUpdate=true;
+  const uniforms={cityDamage:{value:texture},cityDamageClock:{value:0},cityHasDamage:{value:false},
+    cityOcclusion:{value:occlusion},cityHasOcclusion:{value:false},streetHeat:{value:streetHeat}};
+  const fades=new Map(),blocked=new Map();
+  const overlays=[],matrix=new THREE.Matrix4(),color=new THREE.Color();
+  let lastCameraTime=-1,traceAt=-1,viewGeneration=-1,visibleKey="";
+  function updateView(sim,camera,tracking){
+    if(viewGeneration!==sim.cityDamage.generation){
+      viewGeneration=sim.cityDamage.generation;traceAt=-1;blocked.clear();fades.clear();
+      coverage.fill(0);occlusion.needsUpdate=true;
+    }
+    const time=sim.time,dt=lastCameraTime<0?1/60:Math.min(.1,Math.max(0,time-lastCameraTime));
+    lastCameraTime=time;
+    if(tracking&&time>=traceAt){
+      traceAt=time+.048;
+      blocked.clear();
+      const from=[camera.position.x,camera.position.y,-camera.position.z];
+      const hero=sim.giant,titan=sim.titan;
+      const fallen=sim.giantDefeatFocus;
+      const dorsal=tracking==="dorsal";
+      const victory=tracking==="victory";
+      const portrait=tracking==="portrait";
+      const subjects=victory?titan.detonation.lobes.map(({p})=>p):
+        dorsal?[...(titan.rig.finTips??[]),titan.rig.mouth]:fallen?[fallen]:[[hero.p[0],hero.p[1]+61*hero.scale,hero.p[2]],
+        [hero.p[0],hero.p[1]+111*hero.scale,hero.p[2]]];
+      const duel=!dorsal&&!victory&&!portrait&&hero.phase==="giant"&&titan.dead<0;
+      if(duel||portrait)subjects.push([hero.p[0],hero.p[1]+15,hero.p[2]]);
+      if(!dorsal&&!victory&&!portrait&&sim.titanVisible&&!fallen){
+        subjects.push([titan.base[0],titan.base[1]+58,titan.base[2]],titan.rig.focus,titan.rig.mouth);
+        if(duel)subjects.push([titan.base[0],titan.base[1]+15,titan.base[2]]);
+      }
+      for(const p of subjects){
+        if(!p||Math.hypot(p[0]-from[0],p[1]-from[1],p[2]-from[2])>1060)continue;
+        const hits=tokyoBuildingHits(from,p,1.5,sim.cityDamage.buildings,time);
+        for(const hit of hits.slice(0,4)){
+          const id=hit.building.id;
+          if(blocked.size<14||blocked.has(id)){
+            const coverage=duel||dorsal||victory||portrait?(hit.t<.10?.985:.94):(hit.t<.03?.82:.72);
+            blocked.set(id,Math.max(blocked.get(id)??0,coverage));
+          }
+        }
+      }
+      for(const id of blocked.keys())if(!fades.has(id)&&fades.size<14)fades.set(id,0);
+    }else if(!tracking){
+      traceAt=-1;blocked.clear();
+    }
+    let changed=false;
+    for(const [id,alpha] of fades){
+      const target=blocked.get(id)??0;
+      const next=tracking||dt>0?target+(alpha-target)*Math.exp(-dt*(target>alpha?16:7)):0;
+      const byte=next<.008&&target===0?0:Math.round(next*255);
+      if(byte===0&&target===0)fades.delete(id);else fades.set(id,next);
+      if(coverage[id]!==byte){coverage[id]=byte;changed=true;}
+    }
+    uniforms.cityHasOcclusion.value=fades.size>0;
+    if(changed)occlusion.needsUpdate=true;
+    const visible=[...fades.keys()].filter(id=>coverage[id]>0),key=visible.join(",");
+    if(visibleKey!==key){
+      visibleKey=key;
+      for(const overlay of overlays)overlay.select(visible);
+    }
+    for(const {source,ghost} of overlays)if(ghost.visible&&source.material.color)ghost.material.color.copy(source.material.color);
+  }
+  let revision=-1,generation=-1;
+  function update(damage,time){
+    uniforms.cityDamageClock.value=time;
+    if(revision===damage.revision)return;
+    revision=damage.revision;
+    if(generation!==damage.generation){data.fill(0);generation=damage.generation;}
+    for(const state of damage.buildings.values()){
+      const offset=state.building.id*4;
+      data[offset]=state.integrity===0?1:.94*Math.sqrt(1-state.integrity/100);
+      data[offset+1]=state.collapsedAt;
+      data[offset+2]=state.scale;
+      data[offset+3]=state.status==="collapsed"?(state.fallSide>0?2:state.fallSide<0?3:1):0;
+    }
+    uniforms.cityHasDamage.value=damage.buildings.size>0;
+    texture.needsUpdate=true;
+  }
+  function materialDamage(material,kind,ghost=false){
+    const compile=material.onBeforeCompile,previousKey=material.customProgramCacheKey();
+    material.customProgramCacheKey=()=>previousKey+":tokyo-damage:"+kind+(ghost?":ghost":"");
+    material.onBeforeCompile=(shader,renderer)=>{
+      compile.call(material,shader,renderer);
+      Object.assign(shader.uniforms,uniforms);
+      shader.vertexShader=`
+        attribute float cityBuilding;
+        uniform sampler2D cityDamage,cityOcclusion;
+        uniform bool cityHasDamage,cityHasOcclusion;
+        uniform float cityDamageClock;
+        varying vec3 cityWound;
+        varying vec3 cityBrick;
+        varying float cityCoverage,cityFixture;
+        `+shader.vertexShader;
+      shader.vertexShader=shader.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
+        vec4 cityState=vec4(0.);
+        cityCoverage=0.;
+        if((cityHasDamage||cityHasOcclusion)&&cityBuilding>=0.){
+          vec2 cell=vec2(mod(cityBuilding,${textureWidth.toFixed(1)}),floor(cityBuilding/${textureWidth.toFixed(1)}));
+          vec2 cityKey=(cell+.5)/vec2(${textureWidth.toFixed(1)},${textureHeight.toFixed(1)});
+          if(cityHasDamage)cityState=texture2D(cityDamage,cityKey);
+          if(cityHasOcclusion)cityCoverage=texture2D(cityOcclusion,cityKey).r;
+        }
+        float cityCollapsed=step(.5,cityState.w);
+        float cityFallAge=cityDamageClock-cityState.y;
+        float citySquash=mix(1.,cityState.z,cityCollapsed*smoothstep(0.,${TOKYO_COLLAPSE_TIME},cityFallAge));
+        float cityLean=step(1.5,cityState.w)*(cityState.w<2.5?1.:-1.)*
+          smoothstep(0.,.42,cityFallAge)*(1.-smoothstep(.54,${TOKYO_COLLAPSE_TIME},cityFallAge));
+        cityWound=vec3(cityState.x,cityBuilding,cityCollapsed);
+        vec4 cityLocal=vec4(position,1.);
+        cityFixture=0.;
+        #ifdef USE_INSTANCING
+          cityLocal=instanceMatrix*cityLocal;
+          cityFixture=dot(instanceMatrix[3].xyz,vec3(.097,.189,.103));
+        #endif
+        cityBrick=cityLocal.xyz;`);
+      for(const [chunk,position,basis] of [["project_vertex","mvPosition","modelViewMatrix"],["worldpos_vertex","worldPosition","modelMatrix"]]){
+        const adjusted=THREE.ShaderChunk[chunk].replace(
+          `${position} = ${basis} * ${position};`,
+          `{float cityHeight=max(0.,${position}.y-${grade.toFixed(1)});
+           ${position}.x+=cityLean*cityHeight*(.05+.085*smoothstep(43.,89.,cityHeight));}
+           ${position}.y=${grade.toFixed(1)}+(${position}.y-${grade.toFixed(1)})*citySquash;
+           ${position} = ${basis} * ${position};`);
+        shader.vertexShader=shader.vertexShader.replace(`#include <${chunk}>`,adjusted);
+      }
+      if(kind==="depth")return;
+      shader.fragmentShader=`varying vec3 cityWound; varying vec3 cityBrick; varying float cityCoverage,cityFixture; uniform float cityDamageClock;
+        float cityNoise(vec3 p){
+          p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+        }
+        float cityGrime(vec2 p){
+          vec2 cell=floor(p),f=fract(p);
+          f=f*f*(3.-2.*f);
+          vec3 key=vec3(cell,cityWound.y);
+          float low=mix(cityNoise(key),cityNoise(key+vec3(1.,0.,0.)),f.x);
+          float high=mix(cityNoise(key+vec3(0.,1.,0.)),cityNoise(key+vec3(1.,1.,0.)),f.x);
+          return mix(low,high,f.y);
+        }
+        `+shader.fragmentShader;
+      shader.fragmentShader=shader.fragmentShader.replace("#include <clipping_planes_fragment>",`#include <clipping_planes_fragment>
+        ${ghost?"if(cityCoverage<.003)discard;diffuseColor.a*=1.-cityCoverage;":"if(cityCoverage>.003)discard;"}`);
+      const grime=`vec2 grimeUV=vec2(cityBrick.x*.82+cityBrick.z*.58,cityBrick.y);
+        vec2 fineUV=grimeUV*vec2(.52,.34);`;
+      const fade=`float cityRoom=${kind==="wall"?"room":"cityNoise(vec3(cityFixture,cityWound.y,17.))"};
+        float cityFlicker=step(.45,cityNoise(vec3(floor(cityDamageClock*(7.+cityRoom*10.)),cityRoom*84.,cityWound.y)));
+        float cityDamagePower=mix(.06,.69,step(.69,cityRoom)*cityFlicker+
+          step(.51,cityRoom)*(1.-step(.69,cityRoom)));
+        float cityPower=(1.-cityWound.z)*mix(1.,cityDamagePower,smoothstep(.08,.65,cityWound.x));`;
+      if(kind==="wall"){
+        shader.fragmentShader="uniform sampler2D streetHeat;\n"+shader.fragmentShader;
+        shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",`
+          ${grime}
+          float footprint=max(fwidth(fineUV.x),fwidth(fineUV.y));
+          if(cityWound.x>0.){
+            ${fade}
+            float soot=cityGrime(grimeUV*vec2(.16,.094));
+            float fractures=mix(cityGrime(fineUV),.5,smoothstep(.46,1.24,footprint));
+            vec3 charred=vec3(.008,.006,.007)*fractures;
+            vec3 unlit=max(vec3(0.),outgoingLight-totalEmissiveRadiance);
+            outgoingLight=mix(unlit,charred,cityWound.x*mix(.65,.96,soot))+
+              totalEmissiveRadiance*cityPower;
+          }
+          vec2 fireUV=(vec2(cityBrick.x,-cityBrick.z)/${streetFireStep.toFixed(1)}+${(streetHeatSize*.5+.5).toFixed(1)})/${streetHeatSize.toFixed(1)};
+          float heat=texture2D(streetHeat,fireUV).r;
+          if(heat>.008){
+            float level=max(0.,cityBrick.y-${grade.toFixed(1)});
+            float upLight=exp(-level*.0087);
+            float flash=.78+.22*sin(cityDamageClock*4.4+grimeUV.x*.064+level*.023);
+            float facing=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+            float trail=cityGrime(grimeUV*vec2(.21,.022)+vec2(cityDamageClock*.32,-cityDamageClock*.20));
+            float glassStreak=smoothstep(.34,.80,trail)*smoothstep(.06,.76,facing)*(.75-.48*roughnessFactor);
+            outgoingLight+=heat*upLight*flash*(vec3(.76,.148,.022)*(.39+.41*trail)+
+              vec3(1.68,.56,.095)*glassStreak);
+          }
+          #include <opaque_fragment>`);
+      }else{
+        shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",`
+          if(cityWound.x>0.){
+            ${kind==="glow"?`${fade}
+              outgoingLight*=cityPower*mix(1.,.52,cityWound.x);`:
+              "outgoingLight*=mix(1.,.24+.21*cityGrime(vec2(cityBrick.x+cityBrick.z*.81,cityBrick.y)*.23),cityWound.x);"}
+          }
+          #include <opaque_fragment>`);
+      }
+    };
+  }
+  const depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+  materialDamage(depth,"depth");
+  function register(source,kind,root,baseMaterial){
+    const material=baseMaterial.clone();
+    material.onBeforeCompile=baseMaterial.onBeforeCompile;
+    const cacheKey=baseMaterial.customProgramCacheKey();
+    material.customProgramCacheKey=()=>cacheKey;
+    material.transparent=true;material.depthWrite=false;material.forceSinglePass=true;
+    materialDamage(material,kind,true);
+    let ghost,select;
+    const ids=source.geometry.attributes.cityBuilding;
+    if(source.isInstancedMesh){
+      const geometry=source.geometry.clone(),indices=new Map();
+      for(let i=0;i<ids.count;i++){
+        const id=ids.getX(i);
+        if(id<0)continue;
+        if(!indices.has(id))indices.set(id,[]);
+        indices.get(id).push(i);
+      }
+      const capacity=[...indices.values()].map(group=>group.length).sort((a,b)=>b-a).slice(0,14).reduce((a,b)=>a+b,0);
+      for(const name of ["cityBuilding","buildingStyle"]){
+        if(geometry.attributes[name])geometry.setAttribute(name,new THREE.InstancedBufferAttribute(new Float32Array(capacity),1)
+          .setUsage(THREE.DynamicDrawUsage));
+      }
+      ghost=new THREE.InstancedMesh(geometry,material,capacity);
+      ghost.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      if(source.instanceColor)ghost.setColorAt(capacity-1,color.set(0xffffff));
+      select=active=>{
+        let n=0;
+        for(const id of active){
+          const group=indices.get(id);
+          if(!group)continue;
+          for(const i of group){
+            source.getMatrixAt(i,matrix);ghost.setMatrixAt(n,matrix);
+            if(source.instanceColor){source.getColorAt(i,color);ghost.setColorAt(n,color);}
+            geometry.attributes.cityBuilding.setX(n,id);
+            if(geometry.attributes.buildingStyle)geometry.attributes.buildingStyle.setX(n,source.geometry.attributes.buildingStyle.getX(i));
+            n++;
+          }
+        }
+        ghost.visible=n>0;ghost.count=n;
+        if(n){
+          ghost.instanceMatrix.needsUpdate=true;
+          if(ghost.instanceColor)ghost.instanceColor.needsUpdate=true;
+          geometry.attributes.cityBuilding.needsUpdate=true;
+          if(geometry.attributes.buildingStyle)geometry.attributes.buildingStyle.needsUpdate=true;
+        }
+      };
+    }else{
+      const owners=new Set(ids.array);
+      ghost=new THREE.Mesh(source.geometry,material);
+      select=active=>{ghost.visible=active.some(id=>owners.has(id));};
+    }
+    ghost.name=source.name+" · camera fade";
+    ghost.visible=false;ghost.frustumCulled=false;ghost.receiveShadow=source.receiveShadow;ghost.renderOrder=8.1;
+    root.add(ghost);
+    overlays.push({source,ghost,select});
+  }
+  return {update,updateView,materialDamage,register,depth};
+}
+
+function spriteBatch(root,capacity,kind){
+  const shape=new THREE.PlaneGeometry(1,1);
+  const offsets=new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(THREE.DynamicDrawUsage);
+  const styles=new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(THREE.DynamicDrawUsage);
+  shape.setAttribute("puffCenter",offsets);shape.setAttribute("puffStyle",styles);
+  const streetFlame=kind==="street flames",streetGlow=kind==="street glow",haze=kind==="street haze";
+  const smoke=kind==="smoke"||kind==="building smoke"||kind==="street smoke"||haze;
+  const litSmoke=kind==="building smoke"||kind==="street smoke";
+  const curtain=kind==="building flames"||streetFlame,bed=kind==="burning surface"||streetGlow;
+  const fire=kind==="flame"||curtain;
+  const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:bed||streetFlame?THREE.DoubleSide:THREE.FrontSide,
+    forceSinglePass:true,blending:smoke||fire?THREE.NormalBlending:THREE.AdditiveBlending,
+    uniforms:{fireClock:{value:0}},
+    vertexShader:`attribute vec4 puffCenter,puffStyle; varying vec2 v; varying vec4 style;
+      ${curtain?"varying float fireVisibility;":""}
+      void main(){
+        v=uv*2.-1.;style=puffStyle;
+        float a=puffStyle.y;
+        vec2 p=vec2(position.x,position.y*puffStyle.z)*puffCenter.w;
+        ${curtain?`
+          vec3 toCamera=(modelMatrix*vec4(puffCenter.xyz,1.)).xyz-cameraPosition;
+          float margin=max(length(toCamera.xz),abs(toCamera.y)*.36);
+          fireVisibility=smoothstep(23.,77.,margin);`:""}
+        ${streetGlow?`
+          vec2 surfaceOffset=mat2(cos(a),sin(a),-sin(a),cos(a))*p;
+          vec4 center=modelViewMatrix*vec4(puffCenter.xyz+vec3(surfaceOffset.x,0.,surfaceOffset.y),1.);`:
+          bed?`vec4 center=modelViewMatrix*vec4(puffCenter.xyz+vec3(p.x,0.,p.y),1.);`:
+          curtain?`
+          vec3 right=${streetFlame?"vec3(cos(a),0.,sin(a))":"normalize(vec3(viewMatrix[0].x,0.,viewMatrix[2].x))"};
+          vec4 center=modelViewMatrix*vec4(puffCenter.xyz+right*p.x+vec3(0.,p.y,0.),1.);`:`
+          vec4 center=modelViewMatrix*vec4(puffCenter.xyz,1.);
+          center.xy+=mat2(cos(a),sin(a),-sin(a),cos(a))*p;`}
+        gl_Position=projectionMatrix*center;
+      }`,
+    fragmentShader:`varying vec2 v; varying vec4 style; uniform float fireClock;
+      ${curtain?"varying float fireVisibility;":""}
+      ${curtain||bed||haze?`
+        float heatHash(vec2 p){
+          vec3 q=fract(vec3(p.xyx)*.1031);
+          q+=dot(q,q.yzx+33.33);
+          return fract((q.x+q.y)*q.z);
+        }
+        float heatNoise(vec2 p){
+          vec2 i=floor(p),f=fract(p);
+          f=f*f*(3.-2.*f);
+          return mix(mix(heatHash(i),heatHash(i+vec2(1.,0.)),f.x),
+            mix(heatHash(i+vec2(0.,1.)),heatHash(i+1.),f.x),f.y);
+        }`:""}
+      void main(){
+        float age=style.w,seed=style.y;
+        ${curtain?`
+          float h=v.y*.5+.5;
+          if(abs(v.x)+h*.11>1.||fireVisibility<.005)discard;
+          float t=fireClock${streetFlame?"*.90":""}+seed*23.;
+          float flow=sin(6.*h-t*3.1+age*53.)*h*.18;
+          float x=v.x+flow+age*18.;
+          float billow=heatNoise(vec2(x*5.5,h*3.-t*2.6));
+          float detail=heatNoise(vec2(x*13.5+billow*1.3,h*7.-t*4.4));
+          float edge=1.-smoothstep(.64,1.,abs(v.x+flow*.15)+h*.13+.11*(1.-detail));
+          float crest=.25+.56*billow+.24*detail;
+          float tongues=1.-smoothstep(crest-.16,crest+.04,h);
+          float field=clamp(tongues*(.59+.38*detail)+(1.-smoothstep(.11,.45,h))*.28,0.,1.);
+          float core=smoothstep(.62,1.01,field*.65+billow*.46-h*.42);
+          float foot=smoothstep(.025+detail*.058,.17+detail*.052,h);
+          vec3 fire=mix(vec3(.82,.027,.006),vec3(3.35,.65,.068),field*.78);
+          fire=mix(fire,vec3(5.7,2.24,.35),core);
+          ${streetFlame?"fire*=vec3(.82,.64,.53);":""}
+          gl_FragColor=vec4(fire,edge*field*foot*(1.-smoothstep(.93,1.,h))*style.x*fireVisibility);
+        `:bed?`
+          float embers=heatNoise(v*9.+style.w*63.);
+          float spread=1.-smoothstep(.38,.98,length(v)${streetGlow?"+.13*(.5-embers)":""});
+          float ripple=.56+.44*sin(fireClock*4.6+embers*12.);
+          gl_FragColor=vec4(vec3(2.5,.37,.042)*(1.+embers),spread*(.21+.28*embers+.11*ripple)*style.x);
+        `:haze?`
+          float t=fireClock*.32+seed*7.;
+          vec2 q=v+vec2(v.y*.18,-.15);
+          float bulk=heatNoise(q*vec2(3.1,2.7)+vec2(-t,t*.64));
+          float fold=heatNoise(q*vec2(5.6,4.1)+vec2(-t*.59,-t));
+          float shape=1.-smoothstep(.30,.98,length(q)+.30*(.5-bulk));
+          float fromBelow=1.-smoothstep(-.62,.83,v.y);
+          float lit=shape*(.49+.48*bulk)*(.58+.42*fold);
+          float feather=1.-smoothstep(.74,1.,max(abs(v.x),abs(v.y)));
+          vec3 hot=mix(vec3(.31,.064,.012),vec3(3.1,1.24,.22),
+            (.44+.56*fromBelow)*(.45+.55*smoothstep(.23,.88,bulk)));
+          gl_FragColor=vec4(hot,style.x*lit*feather);
+        `:smoke?`
+          vec2 q=v+.09*vec2(sin(8.*v.y+seed*8.),sin(7.*v.x-seed*11.));
+          float lobe=length(q)*.83+.055*sin(v.x*16.+seed*9.)*sin(v.y*13.-seed*7.);
+          float body=(1.-smoothstep(.24,.89,lobe))*(1.-smoothstep(.74,1.,max(abs(v.x),abs(v.y))));
+          float shade=.48+.52*smoothstep(-.6,.5,-v.x+v.y*.3);
+          vec3 ash=mix(vec3(.013,.013,.018),vec3(.054,.056,.073),shade);
+          ash=mix(ash,vec3(.16,.074,.042),smoothstep(.30,.94,1.-age)*(.23-.145*v.y));
+          ${litSmoke?`
+            float rim=max(0.,1.-abs(lobe-.57)*2.9);
+            float emberLight=(1.-smoothstep(-.69,.75,v.y))*(1.-age)*(.22+.78*rim);
+            ash=mix(ash*.74,vec3(.43,.122,.028),emberLight*.78);
+          `:""}
+          gl_FragColor=vec4(ash,style.x*body);
+        `:fire?`
+          float height=v.y*.5+.5,wiggle=.20*sin(height*13.+seed*11.+age*4.);
+          float width=max(.08,1.-height*.77);
+          float d=length(vec2((v.x+wiggle)/width,v.y*.85));
+          float tongue=(1.-smoothstep(.13,.92,d))*(1.-smoothstep(.68,1.,height));
+          float core=1.-smoothstep(.05,.37,length(vec2((v.x+wiggle)*1.42,v.y+.32)));
+          vec3 edge=mix(vec3(.73,.055,.013),vec3(1.57,.34,.039),tongue);
+          vec3 heat=mix(edge,vec3(4.15,1.69,.39),core*(1.-age*.58));
+          gl_FragColor=vec4(heat,tongue*style.x*(.66+.31*core));
+        `:`
+          float spark=1.-smoothstep(.04,.98,length(v));
+          vec3 hue=mix(vec3(1.43,.37,.071),vec3(1.95,2.4,3.1),step(.54,fract(seed*5.1)));
+          gl_FragColor=vec4(hue*2.,spark*style.x);
+        `}
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+  });
+  const mesh=new THREE.InstancedMesh(shape,material,capacity);
+  mesh.name="Tokyo "+kind+" pool";mesh.frustumCulled=false;mesh.count=0;mesh.visible=false;
+  mesh.renderOrder=bed?11:haze?12.8:smoke?12:curtain?12.5:13;root.add(mesh);
+  return {mesh,offsets,styles};
+}
+
+function pool(capacity){
+  const items=Array.from({length:capacity},()=>({}));
+  let count=0;
+  return {items,get count(){return count;},
+    next(){return count<capacity?items[count++]:null;},
+    remove(i){const item=items[i];items[i]=items[--count];items[count]=item;},
+    clear(){count=0;}
+  };
+}
+
+function submitSprites({mesh,offsets,styles},count,time){
+  mesh.count=count;mesh.visible=count>0;
+  if(!count)return;
+  offsets.clearUpdateRanges();styles.clearUpdateRanges();
+  offsets.addUpdateRange(0,count*4);styles.addUpdateRange(0,count*4);
+  offsets.needsUpdate=styles.needsUpdate=true;
+  mesh.material.uniforms.fireClock.value=time;
+}
+
+export function createTokyoFire(root){
+  const random=cityRandom(92832);
+  const flame=pool(flameCapacity),smoke=pool(smokeCapacity),sparks=pool(sparkCapacity),chips=pool(concreteCapacity);
+  const plume=[{pool:smoke,...spriteBatch(root,smokeCapacity,"smoke")},
+    {pool:flame,...spriteBatch(root,flameCapacity,"flame")},{pool:sparks,...spriteBatch(root,sparkCapacity,"sparks")}];
+  const fireSheets=spriteBatch(root,buildings*2,"building flames");
+  const fireBeds=spriteBatch(root,buildings,"burning surface");
+  const fireSmoke=spriteBatch(root,buildings*2,"building smoke");
+  const streetFire=createStreetFireField();
+  const heatData=new Uint8Array(streetHeatSize*streetHeatSize);
+  const heatTexture=new THREE.DataTexture(heatData,streetHeatSize,streetHeatSize,THREE.RedFormat,THREE.UnsignedByteType);
+  heatTexture.minFilter=heatTexture.magFilter=THREE.LinearFilter;
+  heatTexture.needsUpdate=true;
+  const streetFlame=spriteBatch(root,streetFlameLimit,"street flames");
+  const streetGlow=spriteBatch(root,streetFireLimit,"street glow");
+  const streetSmoke=spriteBatch(root,streetSmokeLimit,"street smoke");
+  const streetHaze=spriteBatch(root,streetHazeLimit,"street haze");
+  const rock=new THREE.DodecahedronGeometry(.5);
+  const concrete=new THREE.MeshStandardMaterial({roughness:.98,flatShading:true});
+  const fragments=new THREE.InstancedMesh(rock,concrete,concreteCapacity);
+  const ruins=new THREE.InstancedMesh(rock,concrete,maxRuins*13);
+  for(const [mesh,name] of [[fragments,"Tokyo concrete shard pool"],[ruins,"Tokyo rubble piles"]]){
+    mesh.name=name;mesh.visible=false;mesh.count=0;mesh.frustumCulled=false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.setColorAt(mesh.instanceMatrix.count-1,new THREE.Color());
+    root.add(mesh);
+  }
+  ruins.receiveShadow=true;
+  const object=new THREE.Object3D(),color=new THREE.Color();
+  let generation=-1,nextSelect=-1,nextFire=-1,emitters=[],rubble=[],streetCells=[],skyline=[],seenEvent=null;
+  let lastX=Infinity,lastZ=Infinity;
+  function particle(target,x,y,z,vx,vy,vz,t,life,size){
+    const p=target.next();
+    if(!p)return;
+    p.x=x;p.y=y;p.z=z;p.vx=vx;p.vy=vy;p.vz=vz;p.t=t;p.life=life;p.size=size;p.seed=random()*6.283;p.variant=random();
+    p.ember=false;
+    return p;
+  }
+  function burst(state,time){
+    const {building:b,point,status}=state,crash=status==="collapsed";
+    const [x,y,worldZ]=point,z=worldZ-TOKYO.z;
+    if(crash)for(let i=flame.count-1;i>=0;i--){
+      if(flame.items[i].owner===b.id)flame.remove(i);
+    }
+    for(let i=0;i<(crash?24:14);i++){
+      const a=random()*6.283,v=16+random()*65;
+      particle(sparks,x,y,z,Math.cos(a)*v,16+random()*74,Math.sin(a)*v,time,.28+random()*.62,1.2+random()*1.8);
+    }
+    for(let i=0;i<(state.fallSide?31:crash?22:6);i++){
+      const a=random()*6.283,spread=crash?random()*.31:0,v=20+random()*43,slab=state.fallSide&&i<7;
+      particle(chips,x+Math.cos(a)*b.w*spread,y+random()*(crash?b.h*.28:3),z+Math.sin(a)*b.d*spread,
+        slab?state.fallSide*(18+random()*26):Math.cos(a)*v,slab?2+random()*15:14+random()*34,
+        Math.sin(a)*v,time,1.35+random()*2.2,slab?7+random()*9:crash?1.5+random()*5.5:.7+random()*2.2);
+    }
+    if(crash)for(let i=0;i<28;i++){
+      const a=random()*6.283,v=4+random()*21,k=(i/28)**2;
+      particle(smoke,b.x+Math.cos(a)*b.w*.46,grade+6+k*b.h*.60,b.z+Math.sin(a)*b.d*.46,
+        Math.cos(a)*v,7+random()*12,Math.sin(a)*v,time,2.6+random()*2.9,22+random()*31);
+    }
+  }
+  function emit(state,t){
+    const b=state.building,collapsed=state.status==="collapsed";
+    const atRoof=random()<.50,dx=(random()-.5)*b.w*(collapsed?.76:.28),dz=(random()-.5)*b.d*(collapsed?.76:.28);
+    const x=(atRoof||collapsed?b.x:state.point[0])+dx,z=(atRoof||collapsed?b.z:state.point[2]-TOKYO.z)+dz;
+    const rise=structureRise(b);
+    const y=collapsed?grade+Math.max(3,rise*tokyoRuinScale(state,t)*(.57+random()*.48)):
+      atRoof?grade+rise*.98:Math.max(grade+3,state.point[1]+random()*4);
+    const fire=flame.count;
+    particle(flame,x,y,z,random()*2.6-1.3,8+random()*7,random()*2.8-1.4,t,.60+random()*.52,7+random()*9);
+    if(flame.count>fire){
+      const p=flame.items[fire];
+      p.owner=b.id;p.collapse=collapsed?state:null;p.scale=tokyoRuinScale(p.collapse,t);
+    }
+    if(random()<.72)particle(smoke,x,y+9,z,7+random()*6,14+random()*16,random()*6-2,t,3.25+random()*2,19+random()*14);
+  }
+  function stone(mesh,i,x,y,z,w,h,d,rx,ry,rz,tone){
+    object.position.set(x,y,-z);object.scale.set(w,h,d);object.rotation.set(rx,ry,rz);object.updateMatrix();
+    mesh.setMatrixAt(i,object.matrix);mesh.setColorAt(i,color.set(tone));
+  }
+  function debris(time){
+    let count=0;
+    for(let i=0;i<chips.count;){
+      const p=chips.items[i],age=time-p.t,start=Math.max(0,p.y-grade-p.size*.3),gravity=94;
+      const landing=(p.vy+Math.sqrt(p.vy*p.vy+2*gravity*start))/gravity;
+      const rebound=(gravity*landing-p.vy)*.28,after=Math.max(0,age-landing);
+      if(age>=p.life||after>rebound*2/gravity+.22){chips.remove(i);continue;}
+      const rise=age<=landing?start+p.vy*age-gravity*.5*age*age:Math.max(0,rebound*after-gravity*.5*after*after);
+      const drift=Math.min(age,landing)+after*.32,size=p.size*Math.min(1,(p.life-age)*3);
+      stone(fragments,count++,p.x+p.vx*drift,grade+size*.3+rise,p.z+p.vz*drift,size,size*.74,size*.83,
+        p.seed+age*4,age*3+p.variant,age*3.4,rubbleColors[Math.floor(p.variant*5)]);
+      i++;
+    }
+    finish(fragments,count);
+  }
+  function finish(mesh,count){
+    mesh.count=count;mesh.visible=count>0;
+    if(count){mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;}
+  }
+  function rubblePiles(time){
+    let count=0;
+    for(const state of rubble){
+      const b=state.building,age=time-state.collapsedAt;
+      if(age<.62)continue;
+      const progress=Math.min(1,(age-.62)*2.2),top=structureRise(b)*state.scale;
+      for(let j=0;j<13;j++){
+        const a=j*2.39996+b.id,v=.34+.22*Math.sin(j*7.06+b.id),remnant=j<5;
+        const size=(remnant?top*.79:3.8+7.3*v)*progress;
+        const x=b.x+Math.cos(a)*b.w*(remnant?.38:v),z=b.z+Math.sin(a)*b.d*(remnant?.36:v);
+        stone(ruins,count++,x,grade+(remnant?top*.71:size*.31),z,size*(remnant?1.6:1.14),size*(remnant?1.47:.70),size,
+          Math.sin(a)*.42,a,Math.cos(a)*.50,rubbleColors[j%5]);
+      }
+    }
+    finish(ruins,count);
+  }
+  function drawSprites({pool:active,mesh,offsets,styles},time){
+    const isSmoke=active===smoke,isSpark=active===sparks;
+    let count=0;
+    for(let i=0;i<active.count;){
+      const p=active.items[i],age=time-p.t,t=age/p.life;
+      if(t>=1){active.remove(i);continue;}
+      const anchor=active===flame&&p.collapse?grade+(p.y-grade)*tokyoRuinScale(p.collapse,time)/p.scale:p.y;
+      const gravity=p.ember?8:55;
+      const y=anchor+p.vy*age-(isSpark?gravity*age*age:0);
+      if(isSpark&&y<grade){active.remove(i);continue;}
+      const spread=isSmoke?.57+t*1.68:.59+Math.sin(t*Math.PI)*.56;
+      offsets.setXYZW(count,p.x+p.vx*age,y,-p.z-p.vz*age,p.size*(isSpark?1:spread));
+      const alpha=Math.min(t*7+.15,1)*(1-t)**.75;
+      styles.setXYZW(count++,alpha*(isSmoke?.53:1),isSpark?Math.atan2(-p.vx,p.vy-2*gravity*age):p.seed*.13+(isSmoke?age*.16:0),
+        isSmoke?1.18:isSpark?2.8:1.95,t);
+      i++;
+    }
+    mesh.count=count;mesh.visible=count>0;
+    if(count){offsets.needsUpdate=true;styles.needsUpdate=true;}
+  }
+  function drawBuildingFires(damage,time,camera,lookTime){
+    const eyeX=camera.position.x,eyeZ=-camera.position.z-TOKYO.z;
+    let sheets=0,beds=0,columns=0;
+    for(const fire of damage.buildings.values()){
+      if(fire.fireAt==null)continue;
+      const b=fire.building;
+      const distance=Math.hypot(b.x-eyeX,b.z-eyeZ);
+      if(distance>5100||(!fire.atomicFire&&distance>2050))continue;
+      const wreck=fire.status==="collapsed",near=distance<1850;
+      const heat=fire.atomicFire?1:wreck?.87:Math.max(.53,1-fire.integrity/125);
+      const seed=(b.id*.61803398875)%1,span=Math.hypot(b.w,b.d);
+      const sink=tokyoRuinScale(fire,time),roof=grade+structureRise(b)*sink;
+      const width=Math.max(32,span*(wreck?1.14:1.03))*heat;
+      const height=Math.min(192,37+span*(.73+.18*seed))*(.60+.40*heat);
+      const rootHeight=roof-Math.min(8,Math.max(0,roof-grade-1))*(1-sink);
+      fireSheets.offsets.setXYZW(sheets,b.x,rootHeight+height*.43,-b.z,width);
+      fireSheets.styles.setXYZW(sheets++,heat,0,height/width,seed);
+      if(near){
+        const [px,py,pz]=fire.point;
+        const facing=Math.min(b.w,b.d)*.19/Math.max(distance,1);
+        const dz=pz-TOKYO.z-b.z;
+        const x=wreck?b.x+(px-b.x)*.35+(eyeX-b.x)*facing:px+(px-b.x)*.043;
+        const z=wreck?b.z+dz*.35+(eyeZ-b.z)*facing:pz-TOKYO.z+dz*.043;
+        const y=wreck?rootHeight:Math.min(py,roof-2);
+        fireSheets.offsets.setXYZW(sheets,x,y+height*.32,-z,width*.72);
+        fireSheets.styles.setXYZW(sheets++,heat*.86,0,height*.88/width,(seed+.39)%1);
+        fireBeds.offsets.setXYZW(beds,b.x,roof+.52,-b.z,b.w*heat*1.24);
+        fireBeds.styles.setXYZW(beds++,heat,0,b.d/b.w,seed);
+      }
+      for(let i=0;i<2;i++){
+        const age=(lookTime*.145+i*.5+seed)%1;
+        const rise=height*.60+age*252,shift=age*age;
+        fireSmoke.offsets.setXYZW(columns,b.x+(i-.5)*span*.37+76*shift,roof+rise,-b.z+46*shift,width*.51+age*119);
+        fireSmoke.styles.setXYZW(columns++,.89*heat*Math.sin(age*Math.PI),Math.sin(seed*11+i)*.26,1.55,age);
+      }
+    }
+    submitSprites(fireSheets,sheets,lookTime);
+    submitSprites(fireBeds,beds,lookTime);
+    submitSprites(fireSmoke,columns,lookTime);
+  }
+  function drawStreetFires(time,camera,lookTime){
+    let layers=0,glows=0,columns=0,haze=0,extra=streetFlameLimit-streetCells.length;
+    for(const {cell:{x,z,alongZ,seed,at,strength},distance} of streetCells){
+      const age=time-at;
+      if(age<=0)continue;
+      const growth=smooth(0,5.4,age),reach=.25+.75*growth;
+      const heat=strength*smooth(0,1.18,age)*(1-smooth(1520,1880,distance));
+      const bearing=(alongZ?Math.PI/2:0)+.30*Math.sin(seed*27);
+      const length=(58+seed*23)*reach,width=(34+18*seed)*reach;
+      const height=(26+53*seed**1.62)*(.55+.45*strength)*reach;
+      const y=grade+.59;
+      streetGlow.offsets.setXYZW(glows,x,y,-z,length*1.36);
+      streetGlow.styles.setXYZW(glows++,heat*.94,bearing,width/length,seed);
+      streetFlame.offsets.setXYZW(layers,x,y+height*.41,-z,length);
+      streetFlame.styles.setXYZW(layers++,heat*.94,bearing,height/length,seed);
+      // Cross one extra sheet at close range to give the street fire depth.
+      if(distance<700&&heat>.22&&extra>0){
+        extra--;
+        const offset=(seed-.5)*length*.45;
+        streetFlame.offsets.setXYZW(layers,x+Math.cos(bearing)*offset+Math.sin(bearing)*8,y+height*.32,
+          -z+Math.sin(bearing)*offset-Math.cos(bearing)*8,width);
+        streetFlame.styles.setXYZW(layers++,heat*.73,bearing+.60*Math.cos(seed*19),height*.87/width,(seed+.63)%1);
+      }
+      if(distance<1320&&heat>.28&&seed>.35&&columns<streetSmokeLimit){
+        const lift=(lookTime*.183+seed)%1;
+        streetSmoke.offsets.setXYZW(columns,x+68*lift*lift,y+height*.67+lift*172,-z+43*lift*lift,36+lift*77);
+        streetSmoke.styles.setXYZW(columns++,heat*.83*Math.sin(lift*Math.PI),Math.sin(seed*18)*.27,1.53,lift);
+      }
+      if(distance<1100&&heat>.30&&haze<streetHazeLimit){
+        const roll=.5+.5*Math.sin(lookTime*.71+seed*16);
+        const thickness=(28+seed*47)*reach;
+        const alpha=heat*(.71-.20*smooth(4,14,age))*smooth(16,90,distance)*(1-.52*smooth(65,265,camera.position.y));
+        streetHaze.offsets.setXYZW(haze,x+roll*22,grade+thickness*.23+roll*8,-z+roll*13,length*1.95);
+        streetHaze.styles.setXYZW(haze++,alpha,Math.sin(seed*14)*.19,thickness/(length*1.95),seed);
+      }
+    }
+    submitSprites(streetGlow,glows,lookTime);
+    submitSprites(streetFlame,layers,lookTime);
+    submitSprites(streetSmoke,columns,lookTime);
+    submitSprites(streetHaze,haze,lookTime);
+  }
+  function update(damage,time,camera,lookTime=time){
+    if(generation!==damage.generation){
+      generation=damage.generation;nextSelect=nextFire=-1;emitters=[];rubble=[];seenEvent=null;
+      for(const p of [flame,smoke,sparks,chips])p.clear();
+      finish(ruins,0);
+    }
+    const events=damage.events;
+    if(events.at(-1)!==seenEvent){
+      const start=events.indexOf(seenEvent)+1;
+      for(let i=start;i<events.length;i++){
+        const e=events[i],b=e.building;
+        if(time-e.hitAt<1.2&&Math.hypot(camera.position.x-b.x,camera.position.z+TOKYO.z+b.z)<1850)burst(e,time);
+      }
+      seenEvent=events.at(-1);nextSelect=-1;
+    }
+    const x=camera.position.x,z=-camera.position.z-TOKYO.z;
+    if(time>=nextSelect||Math.hypot(x-lastX,z-lastZ)>105){
+      nextSelect=time+.33;
+      lastX=x;lastZ=z;
+      const sorted=[...damage.buildings.values()].map(state=>({state,d:Math.hypot(x-state.building.x,z-state.building.z)}))
+        .sort((a,b)=>a.d-b.d);
+      streetFire.update(damage);
+      streetFire.writeHeat(heatData,time);
+      heatTexture.needsUpdate=true;
+      streetCells=streetFire.visible(x,z,time,streetFireLimit);
+      skyline=streetFire.skyline(x,z,time);
+      emitters=sorted.filter(e=>e.d<1520&&e.state.fireAt!=null).slice(0,maxFires).map(e=>e.state);
+      rubble=sorted.filter(e=>e.d<2090&&e.state.status==="collapsed").slice(0,maxRuins).map(e=>e.state);
+      rubblePiles(time);
+    }
+    if((emitters.length||streetCells.length)&&time>=nextFire){
+      nextFire=time+.11;
+      for(const state of emitters)emit(state,time);
+      let embers=0;
+      for(const {cell,distance} of streetCells){
+        if(embers>=7||distance>450)break;
+        if(time<cell.at+1.2||random()<.51)continue;
+        const spread=(random()-.5)*34;
+        const ember=particle(sparks,cell.x+(cell.alongZ?0:spread),grade+4+random()*12,cell.z+(cell.alongZ?spread:0),
+          9+random()*18,15+random()*21,7+random()*14,time,.78+random()*1.12,.36+random()*.77);
+        if(ember)ember.ember=true;
+        embers++;
+      }
+    }
+    for(const batch of plume)drawSprites(batch,time);
+    drawBuildingFires(damage,time,camera,lookTime);
+    drawStreetFires(time,camera,lookTime);
+    debris(time);
+  }
+  return {update,heatTexture,get skyline(){return skyline;}};
+}

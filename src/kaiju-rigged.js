@@ -1,0 +1,321 @@
+import * as THREE from "three";
+import {transformPart,vector} from "./models.js";
+import {clamp,mix,smooth} from "./math.js";
+import {dorsalCharge,dorsalFan} from "./titan-dorsal.js";
+import {titanGuardPose} from "./titan-tactics.js";
+import {addActorRim} from "./tokyo-night-look.js";
+import {airBreathAngles,footAnchor} from "./kaiju-profile.js";
+
+// Surface landmarks for the supplied GLB, in tail-to-neck order. Sampling the
+// skinned vertices keeps the emitters on the actual plates during the bow.
+const finVertices=[19463,20524,30742,1383,16915,1239];
+const lastDorsalVertex=Math.max(...finVertices,...dorsalFan.flatMap(({vertices})=>vertices));
+const upperLipVertex=14179,lowerLipVertex=15150;
+const tailJoints=["A","G","M","R","X","AD","AL"];
+const guideAnkles=[footAnchor(-1)[1],footAnchor(1)[1]];
+const turnaround=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI);
+const forward=new THREE.Vector3(0,0,1);
+const point=p=>[p.x,p.y,-p.z];
+const pitched=(heading,pitch)=>new THREE.Vector3(
+  heading.x*Math.cos(pitch),Math.sin(pitch),heading.z*Math.cos(pitch));
+
+export function riggedKaijuController(scene,gltf){
+  const source=gltf.scene,clip=gltf.animations[0]?.clone().optimize();
+  let mesh;
+  source.traverse(node=>{if(node.isSkinnedMesh)mesh=node;});
+  if(!mesh||!clip||mesh.geometry.attributes.position.count<=lastDorsalVertex){
+    throw new Error("巨兽模型缺少原生蒙皮或动画");
+  }
+  const bones=mesh.skeleton.bones;
+  function find(prefix){
+    const node=bones.find(bone=>bone.name.startsWith(prefix+"_"));
+    if(!node)throw new Error("巨兽模型缺少关节 "+prefix);
+    return node;
+  }
+  const hips=find("spineJA_JNT"),belly=find("spineJC_JNT"),chest=find("spineJE_JNT");
+  const neck=find("neckJA_JNT"),neckMid=find("neckJB_JNT"),neckTip=find("neckJC_JNT");
+  const head=find("headJA_JNT"),jaw=find("jawJA_JNT");
+  const tail=tailJoints.map(name=>find("tailJ"+name+"_JNT"));
+  const limbs=["l","r"].map((side,index)=>({
+    id:index===0?"L":"R",
+    thigh:find(side+"_legJA_JNT"),shin:find(side+"_legJB_JNT"),foot:find(side+"_footJA_JNT"),
+    arm:find(side+"_armJA_JNT"),fore:find(side+"_armJB_JNT"),
+    hand:find(side+"_handJA_JNT"),claw:find(side+"_handJB_JNT")
+  }));
+  source.updateMatrixWorld(true);
+  mesh.computeBoundingBox();
+  const bounds=mesh.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+  const center=limbs[0].foot.getWorldPosition(new THREE.Vector3())
+    .lerp(limbs[1].foot.getWorldPosition(new THREE.Vector3()),.5);
+  center.y=bounds.min.y;
+  const size=166/(bounds.max.y-bounds.min.y);
+  const neutral=bones.map(bone=>({bone,p:bone.position.clone(),q:bone.quaternion.clone(),s:bone.scale.clone(),
+    animatedP:bone.position.clone(),animatedQ:bone.quaternion.clone(),animatedS:bone.scale.clone()}));
+  const restForward=node=>forward.clone().applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion()).invert());
+  const lipAxis=(node,index)=>mesh.getVertexPosition(index,new THREE.Vector3()).applyMatrix4(mesh.matrixWorld)
+    .sub(node.getWorldPosition(new THREE.Vector3())).normalize()
+    .applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion()).invert());
+  const axes={neck:restForward(neck),head:restForward(head),jaw:restForward(jaw),
+    upper:lipAxis(head,upperLipVertex),lower:lipAxis(jaw,lowerLipVertex)};
+  const footAnchors=limbs.map(limb=>{
+    const offset=limb.foot.getWorldPosition(new THREE.Vector3()).sub(center).multiplyScalar(size);
+    limb.ankleHeight=offset.y;
+    limb.footRotation=limb.foot.getWorldQuaternion(new THREE.Quaternion());
+    limb.thighLength=limb.thigh.getWorldPosition(new THREE.Vector3()).distanceTo(limb.shin.getWorldPosition(new THREE.Vector3()))*size;
+    limb.shinLength=limb.shin.getWorldPosition(new THREE.Vector3()).distanceTo(limb.foot.getWorldPosition(new THREE.Vector3()))*size;
+    return [-offset.x,0,offset.z];
+  });
+
+  const energy={value:0},defeat={value:0};
+  const positions=mesh.geometry.attributes.position;
+  const sequence=new Float32Array(positions.count),sample=new THREE.Vector3();
+  for(let i=0;i<sequence.length;i++){
+    mesh.getVertexPosition(i,sample).applyMatrix4(mesh.matrixWorld);
+    sequence[i]=clamp((sample.z+43)/52,0,1);
+  }
+  mesh.geometry.setAttribute("dorsalSequence",new THREE.BufferAttribute(sequence,1));
+  const material=mesh.material.clone();
+  mesh.material=material;
+  mesh.castShadow=mesh.receiveShadow=true;
+  mesh.frustumCulled=false;
+  if(material.roughnessMap===null)material.roughness=.81;
+  if(material.metalnessMap===null)material.metalness=.14;
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.kaijuEnergy=energy;
+    shader.uniforms.kaijuDefeat=defeat;
+    shader.vertexShader=("attribute float dorsalSequence; varying float vDorsalSequence;\n"+shader.vertexShader)
+      .replace("#include <begin_vertex>","#include <begin_vertex>\nvDorsalSequence=dorsalSequence;");
+    shader.fragmentShader=("uniform float kaijuEnergy,kaijuDefeat; varying float vDorsalSequence;\n"+shader.fragmentShader)
+      .replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
+        float charge=smoothstep(vDorsalSequence*.72,vDorsalSequence*.72+.22,kaijuEnergy);
+        totalEmissiveRadiance*=mix(.52+charge*3.3,.04,kaijuDefeat);`);
+  };
+  material.customProgramCacheKey=()=>"patrol-rigged-kaiju";
+  const rim=addActorRim([material],.48);
+  const actor=new THREE.Group(),normalized=new THREE.Group();
+  actor.name="Rigged Titan";
+  actor.visible=false;
+  normalized.position.copy(center).multiplyScalar(-size);
+  normalized.scale.setScalar(size);
+  normalized.add(source);
+  actor.add(normalized);
+  scene.add(actor);
+  const mixer=new THREE.AnimationMixer(source);
+  mixer.clipAction(clip).play();
+  let sampledAt=-Infinity,poseHeight=0;
+  function sampleMotion(time){
+    if(time===sampledAt)return;
+    for(const {bone,animatedP,animatedQ,animatedS} of neutral){
+      bone.position.copy(animatedP);bone.quaternion.copy(animatedQ);bone.scale.copy(animatedS);
+    }
+    mixer.setTime(time%clip.duration);
+    for(const {bone,animatedP,animatedQ,animatedS} of neutral){
+      animatedP.copy(bone.position);animatedQ.copy(bone.quaternion);animatedS.copy(bone.scale);
+    }
+    sampledAt=time;
+  }
+  const scripted=new THREE.Object3D();
+  const emitter=new THREE.Vector3();
+  const qa=new THREE.Quaternion(),qb=new THREE.Quaternion(),swing=new THREE.Quaternion();
+  const wp=(node,target=new THREE.Vector3())=>node.getWorldPosition(target);
+  const aim=new THREE.Vector3(),current=new THREE.Vector3();
+  function aimBone(node,target,weight){
+    node.parent.getWorldQuaternion(qb).invert();
+    node.quaternion.slerp(qb.multiply(target),weight);
+  }
+  function turn(node,from,to,weight){
+    if(weight<=0||from.lengthSq()<1e-7||to.lengthSq()<1e-7)return;
+    swing.setFromUnitVectors(from.normalize(),to.normalize());
+    swing.multiply(node.getWorldQuaternion(qa));
+    aimBone(node,swing,weight);
+  }
+  function segment(node,end,direction,weight){
+    turn(node,wp(end,current).sub(wp(node)),direction,weight);
+  }
+  function look(node,axis,direction,weight){
+    current.copy(axis).applyQuaternion(node.getWorldQuaternion(qa));
+    turn(node,current,direction,weight);
+  }
+  function poseBreath(attack,age,release,reach,bodyForward){
+    const {wind}=attack.spec;
+    const lift=smooth(.04,wind*.57,age)*release;
+    const open=smooth(wind*.21,wind*.89,age)*release;
+    const yaw=Math.atan2(bodyForward[0],bodyForward[2]);
+    const airAim=attack.ground?null:airBreathAngles(attack.dir,yaw);
+    const headingAt=weight=>{
+      const angle=yaw+(airAim?.turn??0)*weight;
+      return vector([Math.sin(angle),0,Math.cos(angle)]);
+    };
+    const direction=airAim?pitched(headingAt(1),airAim.pitch):vector(attack.dir).normalize();
+    const facing=vector(bodyForward).setY(0).normalize();
+    const heading=direction.clone().setY(0).normalize();
+    if(heading.lengthSq()<.01)heading.copy(facing);
+    const lowerNeck=airAim?headingAt(.29):facing.lerp(heading,.64).normalize();
+    // Let the upper spine carry the neck forward as the cervical joints unfold.
+    const pitch=Math.asin(clamp(direction.y,-1,1));
+    segment(chest,neck,pitched(lowerNeck,.26),reach*.86);
+    segment(neck,neckMid,pitched(airAim?headingAt(.46):lowerNeck,mix(.52,.12,reach)+(airAim?pitch*.12:0)),lift);
+    segment(neckMid,neckTip,pitched(airAim?headingAt(.68):heading,mix(.35,.02,reach)+(airAim?pitch*.30:0)),lift);
+    if(airAim)segment(neckTip,head,pitched(headingAt(.84),.09+pitch*.54),lift*.86);
+
+    // The upper skull stays raised while the lower jaw opens below the aim.
+    // This gives a low shot clearance through the mouth without bowing the neck.
+    const anticipation=.16*(1-smooth(wind*.48,wind,age));
+    const skullPitch=clamp(Math.max(.08,pitch+.20)+anticipation,.08,airAim?1.09:1.55);
+    const jawPitch=airAim?Math.max(-1.05,Math.min(skullPitch-.68,pitch-.24)):Math.min(skullPitch-.88,pitch-.27);
+    look(head,axes.upper,pitched(heading,skullPitch),lift);
+    look(jaw,axes.lower,pitched(heading,jawPitch),open);
+    const lipMix=clamp((pitch-jawPitch)/(skullPitch-jawPitch),.32,.67);
+    return {direction,lipMix:.56+(lipMix-.56)*open};
+  }
+  function plant(limb,goal,basis,weight){
+    const root=wp(limb.thigh),knee=wp(limb.shin);
+    const direction=goal.sub(root),a=limb.thighLength,b=limb.shinLength;
+    const distance=clamp(direction.length(),Math.abs(a-b)+.1,a+b-.1);
+    direction.normalize();
+    const facing=knee.clone().sub(root);
+    facing.addScaledVector(direction,-facing.dot(direction));
+    if(facing.lengthSq()<.01){
+      facing.copy(vector(basis.forward));
+      facing.addScaledVector(direction,-facing.dot(direction));
+    }
+    const along=(a*a+distance*distance-b*b)/(2*distance);
+    const bend=facing.normalize().multiplyScalar(Math.sqrt(Math.max(0,a*a-along*along)));
+    const thigh=bend.addScaledVector(direction,along);
+    const kneeGoal=root.clone().add(thigh);
+    turn(limb.thigh,knee.sub(root),thigh,weight);
+    // Use the solved knee for both links so the lower leg never has to stretch.
+    const shinGoal=root.addScaledVector(direction,distance).sub(kneeGoal);
+    segment(limb.shin,limb.foot,shinGoal,weight);
+    transformPart(scripted,[0,0,0],basis);
+    const rotation=scripted.quaternion.multiply(turnaround).multiply(limb.footRotation);
+    aimBone(limb.foot,rotation,weight);
+  }
+
+  function pose(titan,time,guide){
+    const {attack}=titan;
+    const active=attack??titan.releasing?.attack;
+    const age=active?time-active.start:0;
+    const release=attack?1:titan.releasing?1-smooth(0,titan.releasing.duration??.42,time-titan.releasing.at):0;
+    const breath=active?.spec.kind==="breath";
+    const breathReach=breath?smooth(active.spec.wind*.20,active.spec.wind*.95,age)*release:0;
+    const attackPose=active?smooth(0,Math.min(.54,active.spec.wind),age)*release:0;
+    const guard=titanGuardPose(titan,time);
+    const walk=smooth(.04,.72,titan.walk);
+    const stepping=Math.max(walk,smooth(.14,1.45,Math.abs(titan.turnRate))*.58,titan.stepPhase>0?.54:0);
+    const impactAge=time-(titan.impactAt??-Infinity);
+    const impact=smooth(0,.10,impactAge)*(1-smooth(.13,.65,impactAge));
+    const nativeMotion=1-.82*Math.max(stepping,attackPose,guard,impact);
+    sampleMotion(time);
+    for(const {bone,p,q,s,animatedP,animatedQ,animatedS} of neutral){
+      bone.position.copy(animatedP).lerp(p,1-nativeMotion);
+      bone.quaternion.copy(animatedQ).slerp(q,1-nativeMotion);
+      bone.scale.copy(animatedS).lerp(s,1-nativeMotion);
+    }
+    const byPart=new Map(guide.list.map(entry=>[entry.part,entry]));
+    const body=byPart.get("body");
+    transformPart(actor,body.p,body.b);
+    actor.quaternion.multiply(turnaround);
+    if(breath)actor.rotateX(.116*breathReach);
+    actor.updateWorldMatrix(true,false);
+    const ankles=limbs.map((limb,i)=>{
+      const foot=byPart.get("foot"+limb.id);
+      const goal=vector(foot.p).addScaledVector(vector(foot.b.up),limb.ankleHeight-guideAnkles[i]);
+      return {goal,basis:foot.b};
+    });
+    if(stepping>.03||active?.spec.kind==="rush"){
+      const pelvisDrop=index=>{
+        const limb=limbs[index],offset=wp(limb.thigh).sub(ankles[index].goal);
+        const reach=limb.thighLength+limb.shinLength-1;
+        const vertical=Math.sqrt(Math.max(0,reach*reach-offset.x*offset.x-offset.z*offset.z));
+        return offset.y-vertical;
+      };
+      // Share the load across the old and new support near a footfall.
+      const transfer=1-smooth(0,.27,titan.stepPhase);
+      const drop=Math.max(pelvisDrop(1-titan.swingFoot),pelvisDrop(titan.swingFoot)*transfer);
+      actor.position.y-=clamp(drop,0,26);
+      actor.updateWorldMatrix(true,false);
+    }
+    poseHeight=actor.position.y;
+    const legWeight=stepping>.03?1:.86+.14*Math.max(attackPose,guard);
+    for(let i=0;i<limbs.length;i++){
+      const limb=limbs[i],id=limb.id,{goal,basis}=ankles[i];
+      plant(limb,goal,basis,legWeight);
+      const arm=byPart.get("arm"+id),fore=byPart.get("fore"+id),hand=byPart.get("hand"+id);
+      const armWeight=Math.max(.54*walk,guard,active?.spec.kind==="rush"?attackPose*.92:0);
+      segment(limb.arm,limb.fore,vector(fore.p).sub(vector(arm.p)),armWeight);
+      segment(limb.fore,limb.hand,vector(hand.p).sub(vector(fore.p)),armWeight);
+      segment(limb.hand,limb.claw,vector(hand.b.forward),armWeight*.72);
+    }
+    const tailWeight=Math.max(.78*walk,active?.spec.kind==="tail"?attackPose:0,
+      active?.spec.kind==="rush"?.92*attackPose:active?.spec.kind==="dorsal"?.47*attackPose:0);
+    for(let i=0;i<tail.length-1;i++){
+      segment(tail[i],tail[i+1],vector(guide.tail[i+1]).sub(vector(guide.tail[i])),tailWeight);
+    }
+    const fire=attack&&breath&&age>=active.spec.wind;
+    let muzzlePose;
+    if(breath){
+      muzzlePose=poseBreath(active,age,release,breathReach,body.b.forward);
+    }else{
+      const weight=Math.max(.56*guard,impact*.48,attackPose*.64);
+      const target=vector(guide.mouthForward).normalize();
+      look(neck,axes.neck,target,weight*.34);
+      look(head,axes.head,target,weight);
+      look(jaw,axes.jaw,target.clone().setY(target.y-.06),guard*.45);
+    }
+    actor.updateMatrixWorld(true);
+    const upperLip=mesh.getVertexPosition(upperLipVertex,new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
+    const lowerLip=mesh.getVertexPosition(lowerLipVertex,new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
+    const muzzle=lowerLip.lerp(upperLip,muzzlePose?.lipMix??.56);
+    // The gameplay origin is just beyond the lips. The ray and its visual
+    // use the same direction, including on sloped ground or while sweeping.
+    if(fire)aim.copy(muzzlePose.direction);
+    else aim.copy(axes.head).applyQuaternion(head.getWorldQuaternion(qa)).normalize();
+    const mouth=point(muzzle.addScaledVector(aim,1.1)),mouthForward=point(aim);
+    const tailPoints=tail.map(n=>point(wp(n)));
+    const sphere=(p,r)=>({p:point(p),r});
+    const link=(a,b,r,k=.5)=>sphere(wp(a).lerp(wp(b),k),r);
+    const cores=[sphere(wp(hips),34),link(belly,chest,33),link(chest,neck,24),
+      sphere(wp(head).lerp(upperLip,.30),16)];
+    const armor=[...cores];
+    for(const limb of limbs){
+      armor.push(link(limb.thigh,limb.shin,20,.25),link(limb.thigh,limb.shin,18,.72),
+        link(limb.shin,limb.foot,14,.48),sphere(wp(limb.foot),13),link(limb.arm,limb.fore,12),
+        link(limb.fore,limb.hand,9),sphere(wp(limb.claw),8));
+    }
+    for(let i=0;i<tail.length-1;i++){
+      const radius=[22,16,12,9,7,5][i];
+      const center=link(tail[i],tail[i+1],radius);
+      cores.push(center);
+      armor.push(link(tail[i],tail[i+1],radius,.21),center,link(tail[i],tail[i+1],radius,.79));
+    }
+    const finTips=finVertices.map(index=>{
+      mesh.getVertexPosition(index,sample).applyMatrix4(mesh.matrixWorld);
+      return point(sample);
+    });
+    armor.push(sphere(upperLip,10));
+    for(let i=3;i<finTips.length;i++)armor.push({p:finTips[i],r:7});
+    const firingDorsal=attack?.spec.kind==="dorsal";
+    const dorsalOrigins=firingDorsal?dorsalFan.map(({vertices,weights})=>{
+      emitter.set(0,0,0);
+      for(let i=0;i<vertices.length;i++){
+        if(weights[i]>0)emitter.addScaledVector(mesh.getVertexPosition(vertices[i],sample),weights[i]);
+      }
+      return point(emitter.applyMatrix4(mesh.matrixWorld));
+    }):null;
+    return {...guide,mouth,mouthForward,focus:cores[2].p,cores,colliders:armor,bodyColliders:armor,tail:tailPoints,
+      finTips:firingDorsal?finTips:null,dorsalOrigins};
+  }
+
+  function update(sim){
+    actor.visible=sim.titanVisible;
+    if(!actor.visible)return;
+    const titan=sim.titan,attack=titan.attack;
+    actor.position.y=poseHeight-(titan.introDepth||0);
+    rim(sim.tokyoActive);
+    const charge=attack?.spec.kind==="dorsal"?dorsalCharge(sim.time-attack.start):titan.rig.charge??0;
+    energy.value=Math.max(charge,.45*clamp((titan.flash-sim.time)*9,0,1));
+    defeat.value=titan.dead<0?0:smooth(.30,2.9,sim.time-titan.dead);
+  }
+  return {pose,update,footAnchors};
+}

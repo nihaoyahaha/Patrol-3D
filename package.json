@@ -1,0 +1,1 @@
+{"name":"patrol-3d","version":"1.0.0","private":true,"type":"module","scripts":{"start":"node --preserve-symlinks --preserve-symlinks-main scripts/serve.mjs","assets":"node --preserve-symlinks --preserve-symlinks-main scripts/export-assets.mjs"}}
