@@ -3,6 +3,7 @@ import {transformPart,vector} from "./models.js";
 import {clamp,mix,smooth} from "./math.js";
 import {dorsalCharge,dorsalFan} from "./titan-dorsal.js";
 import {titanGuardPose} from "./titan-tactics.js";
+import {closePose} from "./titan-close.js";
 import {addActorRim} from "./tokyo-night-look.js";
 import {airBreathAngles,footAnchor} from "./kaiju-profile.js";
 
@@ -198,6 +199,7 @@ export function riggedKaijuController(scene,gltf){
     const age=active?time-active.start:0;
     const release=attack?1:titan.releasing?1-smooth(0,titan.releasing.duration??.42,time-titan.releasing.at):0;
     const breath=active?.spec.kind==="breath";
+    const close=closePose(active?.spec.kind,active?age-active.spec.wind:-1,active?.side);
     const breathReach=breath?smooth(active.spec.wind*.20,active.spec.wind*.95,age)*release:0;
     const attackPose=active?smooth(0,Math.min(.54,active.spec.wind),age)*release:0;
     const guard=titanGuardPose(titan,time);
@@ -242,12 +244,12 @@ export function riggedKaijuController(scene,gltf){
       const limb=limbs[i],id=limb.id,{goal,basis}=ankles[i];
       plant(limb,goal,basis,legWeight);
       const arm=byPart.get("arm"+id),fore=byPart.get("fore"+id),hand=byPart.get("hand"+id);
-      const armWeight=Math.max(.54*walk,guard,active?.spec.kind==="rush"?attackPose*.92:0);
+      const armWeight=Math.max(.54*walk,guard,active?.spec.kind==="rush"?attackPose*.92:0,(id==="L"?close.left:close.right)*release);
       segment(limb.arm,limb.fore,vector(fore.p).sub(vector(arm.p)),armWeight);
       segment(limb.fore,limb.hand,vector(hand.p).sub(vector(fore.p)),armWeight);
       segment(limb.hand,limb.claw,vector(hand.b.forward),armWeight*.72);
     }
-    const tailWeight=Math.max(.78*walk,active?.spec.kind==="tail"?attackPose:0,
+    const tailWeight=Math.max(.78*walk,active?.spec.kind==="tail"||active?.spec.kind==="shortTail"?attackPose:0,
       active?.spec.kind==="rush"?.92*attackPose:active?.spec.kind==="dorsal"?.47*attackPose:0);
     for(let i=0;i<tail.length-1;i++){
       segment(tail[i],tail[i+1],vector(guide.tail[i+1]).sub(vector(guide.tail[i])),tailWeight);
@@ -259,9 +261,9 @@ export function riggedKaijuController(scene,gltf){
     }else{
       const weight=Math.max(.56*guard,impact*.48,attackPose*.64);
       const target=vector(guide.mouthForward).normalize();
-      look(neck,axes.neck,target,weight*.34);
-      look(head,axes.head,target,weight);
-      look(jaw,axes.jaw,target.clone().setY(target.y-.06),guard*.45);
+      look(neck,axes.neck,target,Math.max(weight*.34,close.bite*.8));
+      look(head,axes.head,target,Math.max(weight,close.bite));
+      look(jaw,axes.jaw,target.clone().setY(target.y-.06-close.jaw*.65),Math.max(guard*.45,close.jaw,close.bite));
     }
     actor.updateMatrixWorld(true);
     const upperLip=mesh.getVertexPosition(upperLipVertex,new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
@@ -273,6 +275,7 @@ export function riggedKaijuController(scene,gltf){
     else aim.copy(axes.head).applyQuaternion(head.getWorldQuaternion(qa)).normalize();
     const mouth=point(muzzle.addScaledVector(aim,1.1)),mouthForward=point(aim);
     const tailPoints=tail.map(n=>point(wp(n)));
+    const clawPoints=limbs.map(limb=>({from:point(wp(limb.hand)),to:point(wp(limb.claw))}));
     const sphere=(p,r)=>({p:point(p),r});
     const link=(a,b,r,k=.5)=>sphere(wp(a).lerp(wp(b),k),r);
     const cores=[sphere(wp(hips),34),link(belly,chest,33),link(chest,neck,24),
@@ -303,7 +306,7 @@ export function riggedKaijuController(scene,gltf){
       }
       return point(emitter.applyMatrix4(mesh.matrixWorld));
     }):null;
-    return {...guide,mouth,mouthForward,focus:cores[2].p,cores,colliders:armor,bodyColliders:armor,tail:tailPoints,
+    return {...guide,mouth,mouthForward,focus:cores[2].p,cores,colliders:armor,bodyColliders:armor,tail:tailPoints,clawPoints,
       finTips:firingDorsal?finTips:null,dorsalOrigins};
   }
 

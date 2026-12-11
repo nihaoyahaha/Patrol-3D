@@ -153,7 +153,8 @@ function refresh(sim){
   const flightBreathWarning=aimedAtAircraft?(phase<0?"原子吐息 · 瞄准战机":"原子吐息 · 立即规避"):"";
   const giantBreathWarning=sim.groundCombat&&attack?.ground&&attack.spec.kind==="breath"&&phase>=-BREATH_LOCK?
     "原子吐息 · 锁定巨人，格挡或寻找掩体":"";
-  const attackWarning=dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
+  const stompWarning=attack?.spec.kind==="stomp"?"重踏震地 · "+(phase<0?"抬脚预警，准备跳跃或格挡":"冲击波 · 跳跃或格挡"):"";
+  const attackWarning=stompWarning||dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
     (phase<0?"巨兽正蓄力袭城":"巨兽正在破坏街区 · 原子吐息"):attack?attack.spec.label+" · "+(
     cue==="locked"?"已锁线，"+defense:
     cue==="rush"?"方向已锁定，"+defense:

@@ -2,14 +2,15 @@ import {angle,mix,smooth} from "./math.js";
 import {dorsalCooldown} from "./titan-dorsal.js";
 import {rushAttack,rushLock,rushMotion} from "./titan-melee.js";
 import {BREATH_LOCK} from "./titan-cues.js";
+import {closeAttacks,closeCandidates,isCloseAttack} from "./titan-close.js";
 
-const recovery={tail:.97,rush:1.16,breath:1.03,dorsal:1.62};
-const cooldown={tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown};
+const recovery={tail:.97,rush:1.16,breath:1.03,dorsal:1.62,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.recovery]))};
+const cooldown={tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.cooldown]))};
 export const titanGuard={windup:.16,hold:.64,recovery:.44,cooldown:6.5,damageScale:.35,frontAngle:1.02,
   pressureWindow:4,requiredHits:2,range:158};
 
 export function createTitanTactics(time){
-  return {ready:{tail:time,rush:time,breath:time,dorsal:time},last:null,
+  return {ready:Object.fromEntries(Object.keys(cooldown).map(kind=>[kind,time])),last:null,
     recoverUntil:time,stepAt:time+.85,stepUntil:time,stepSide:1,
     history:[],decision:null,
     guardAt:-Infinity,guardHitAt:-Infinity,meleePressure:0,lastMeleeHit:-Infinity};
@@ -50,7 +51,7 @@ export function tryTitanGuard(state,{time,dist,bearing,contactIn}){
 export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearBreath,canDorsal,clearRush}){
   if(time<state.recoverUntil){state.decision={at:time,reason:"recovering",scores:[]};return null;}
   const abs=Math.abs(bearing),ready=kind=>time>=state.ready[kind];
-  const options=[];
+  const options=closeCandidates(dist,height,bearing,ready);
   if(ready("tail")&&dist<251&&height<137&&(abs>.49||dist<165)){
     options.push(["tail",3.44+.83*smooth(.45,1.65,abs)]);
   }
@@ -107,6 +108,10 @@ export function groundTitanMovement(titan,time,delta,dist,phase){
       const steering=phase<-rushLock;
       const speed=attack.rushStopped?0:rushMotion(phase,attack.rushHitPhase).speed;
       return {yaw:steering?face:attack.rushYaw??titan.yaw,speed,turn:steering?1.14:0};
+    }
+    if(isCloseAttack(kind)){
+      const steer=(kind==="claw"||kind==="bite")&&phase<-.20;
+      return {yaw:steer?face:titan.yaw,speed:0,turn:steer?.95:0};
     }
     if(kind==="breath"){
       const aim=attack.breathAim??attack.dir;
