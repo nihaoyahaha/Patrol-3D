@@ -3,6 +3,7 @@ import {dorsalCooldown} from "./titan-dorsal.js";
 import {rushAttack,rushLock,rushMotion} from "./titan-melee.js";
 import {BREATH_LOCK} from "./titan-cues.js";
 import {closeAttacks,closeCandidates,isCloseAttack,frontApproach} from "./titan-close.js";
+import {createGroundMovement,cancelGroundManeuver,planGroundMovement} from "./titan-movement.js";
 
 const recovery={tail:.97,rush:1.16,breath:1.03,dorsal:1.62,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.recovery]))};
 const cooldown={tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.cooldown]))};
@@ -12,7 +13,7 @@ export const titanGuard={windup:.16,hold:.64,recovery:.44,cooldown:6.5,damageSca
 export function createTitanTactics(time){
   return {ready:Object.fromEntries(Object.keys(cooldown).map(kind=>[kind,time])),last:null,
     recoverUntil:time,stepAt:time+.85,stepUntil:time,stepSide:1,
-    history:[],decision:null,
+    history:[],decision:null,movement:createGroundMovement(time),
     guardAt:-Infinity,guardHitAt:-Infinity,meleePressure:0,lastMeleeHit:-Infinity};
 }
 
@@ -42,6 +43,7 @@ export function tryTitanGuard(state,{time,dist,bearing,contactIn}){
     state.meleePressure<requiredHits||dist>range||Math.abs(bearing)>=frontAngle||
     contactIn<windup+.025||contactIn>windup+hold*.62)return false;
   state.guardAt=time;
+  cancelGroundManeuver(state.movement,time);
   state.meleePressure=0;
   state.stepUntil=time;
   state.stepAt=Math.max(state.stepAt,time+windup+hold+.48);
@@ -82,6 +84,7 @@ export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearB
 }
 
 export function beginTitanAttack(state,kind,time){
+  cancelGroundManeuver(state.movement,time);
   state.ready[kind]=time+cooldown[kind];
   state.last=kind;
   state.stepUntil=time;
@@ -96,10 +99,11 @@ export function finishTitanAttack(state,kind,time,hit,blocked=false){
   const pause=recovery[kind]+(hit?0:.27);
   state.recoverUntil=time+pause;
   state.stepAt=state.recoverUntil+.38;
+  state.movement.nextManeuver=Math.max(state.movement.nextManeuver,state.recoverUntil+.10);
   return pause;
 }
 
-export function groundTitanMovement(titan,time,delta,dist,phase){
+export function groundTitanMovement(titan,time,delta,dist,phase,clearance){
   const state=titan.tactics,face=Math.atan2(delta[0],delta[2]);
   const bearing=angle(face-titan.yaw);
   if(titan.attack){
@@ -125,18 +129,5 @@ export function groundTitanMovement(titan,time,delta,dist,phase){
     return {yaw:titan.yaw,speed:0,turn:0};
   }
 
-  // Commit to one short angled step, then reassess. Avoid continuously
-  // circling when the player is already moving around the flank.
-  const canStep=dist>105&&dist<165&&Math.abs(bearing)<.70;
-  if(canStep&&time>=state.stepAt){
-    state.stepSide*=-1;
-    state.stepUntil=time+.52;
-    state.stepAt=time+2.9+(dist-105)*.012;
-  }
-  if(time<state.stepUntil&&dist>100&&dist<178){
-    return {yaw:angle(face+state.stepSide*.92),speed:31,turn:2.0};
-  }
-  return {yaw:face,
-    speed:mix(62,132,smooth(150,760,dist))*smooth(109,185,dist)*(1-.88*smooth(.45,1.7,Math.abs(bearing))),
-    turn:mix(1.18,1.78,smooth(95,320,dist))};
+  return planGroundMovement(titan,time,delta,dist,clearance);
 }

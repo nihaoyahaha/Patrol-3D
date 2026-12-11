@@ -197,6 +197,8 @@ export const boot=(async ()=>{
       "Titan AI | "+d.mode+" / "+d.state+" / "+(d.skill??"-"),
       "dist "+d.dist.toFixed(0)+" | angle "+(d.bearing*180/Math.PI).toFixed(0)+"° | speed "+(d.speed??0).toFixed(1),
       "phase "+d.phase.toFixed(2)+" | recovery "+d.recover.toFixed(2),
+      "move "+d.movement.mode+" | "+d.movement.reason,
+      "actual "+d.movement.actual.toFixed(1)+" | blocked "+d.movement.blocked+" | stuck "+d.movement.stuck.toFixed(2)+" | escapes "+d.movement.escapes,
       "CD "+Object.entries(d.cooldown).map(([k,v])=>k+":"+v.toFixed(1)).join(" "),
       "decision "+(d.decision?.reason??"-")+" "+(d.decision?.scores.map(s=>s.kind+":"+s.score.toFixed(2)+(s.blocked?" blocked":"")).join(" ")??""),
       "history "+d.history.map(e=>e.kind+":"+e.outcome).join(" ")

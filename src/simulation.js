@@ -25,6 +25,7 @@ import {dorsalAimRay,dorsalAttack,dorsalBow,dorsalCameraLead,dorsalCharge,dorsal
 import {beginTitanAttack,chooseTitanAttack,createTitanTactics,finishTitanAttack,groundTitanMovement,
   noticeTitanMelee,titanGuard,titanGuardPhase,titanGuardPose,tryTitanGuard,recordTitanOutcome} from "./titan-tactics.js";
 import {trackGroundBreath,titanHitReaction,titanState} from "./titan-ai-policy.js";
+import {noteGroundTravel,movementPausesAttack,cancelGroundManeuver} from "./titan-movement.js";
 import {closeAttacks,isCloseAttack,closePose,closeWindow,stompWave,stompContact,frontContactAllowed,frontWeaponSegment} from "./titan-close.js";
 
 import {createGiantCamera} from "./giant-camera.js";
@@ -889,7 +890,7 @@ function plantedFoot(base,yaw,side,ahead=7){
 }
 function resetTitanGait(){
   const t=titan;
-  t.speed=0;t.velocity=[0,0,0];t.previousColliders=null;
+  t.speed=0;t.velocity=[0,0,0];t.tacticalVelocity=null;t.previousColliders=null;
   t.terrainPitch=0;t.stepPhase=0;t.stepRate=0;t.swingFoot=0;t.wakeAt=0;t.turnRate=0;t.lastWound=-Infinity;t.releasing=null;
   t.feet=[-1,1].map(side=>{
     const p=plantedFoot(t.base,t.yaw,side);
@@ -1096,7 +1097,21 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
   const onFoot=giant.phase!=="flight";
   const airBreath=!onFoot&&spec?.kind==="breath";
   const trackingAircraft=airBreath&&!t.attack.raid;
-  const plan=onFoot&&!objective?groundTitanMovement(t,time,delta,dist,phaseOf(t.attack)):null;
+  const clearance=heading=>{
+    const [x,y,z]=t.base,fx=Math.sin(heading),fz=Math.cos(heading);
+    const floor=ground(x,z);
+    let free=0;
+    for(const reach of [24,48,72,100]){
+      const px=x+fx*reach,pz=z+fz*reach;
+      if(roof(px,pz,18)>floor+12||Math.abs(ground(px,pz)-floor)>18)break;
+      // A route cannot cut through the other combatant.
+      const gap=Math.hypot(px-giant.p[0],pz-giant.p[2]);
+      if(giant.p[1]<floor+108&&gap<Math.min(GROUND_DUEL_GAP,dist)-2)break;
+      free=reach;
+    }
+    return free;
+  };
+  const plan=onFoot&&!objective?groundTitanMovement(t,time,delta,dist,phaseOf(t.attack),clearance):null;
   const urgency=smooth(110,1700,dist);
   const lead=clamp(dist/flight.speed*.38,.04,1.75);
   const future=objective??(onFoot?add(giant.p,mul(giant.vel,.34*urgency)):add(flight.p,mul(jetAxes().forward,flight.speed*lead*urgency)));
@@ -1105,7 +1120,7 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
   const sight=airBreath?(trackingAircraft?sub(airBreathGoal(phaseOf(t.attack)),t.base):t.attack.dir):null;
   let goal=sight&&Math.hypot(sight[0],sight[2])>.001?Math.atan2(sight[0],sight[2]):routeYaw;
   // Probe the route before committing to a stride beside buildings.
-  if(!airBreath&&!breakingCity&&!rushing&&!dorsal&&(!plan||plan.speed>0)&&roof(t.base[0]+38*Math.sin(goal),t.base[2]+38*Math.cos(goal),18)>t.base[1]+12){
+  if(!plan?.tactical&&!airBreath&&!breakingCity&&!rushing&&!dorsal&&(!plan||plan.speed>0)&&roof(t.base[0]+38*Math.sin(goal),t.base[2]+38*Math.cos(goal),18)>t.base[1]+12){
     for(const offset of [.68,-.68,1.32,-1.32,1.75,-1.75]){
       if(roof(t.base[0]+45*Math.sin(goal+offset),t.base[2]+45*Math.cos(goal+offset),18)<=t.base[1]+12){
         goal+=offset;break;
@@ -1133,9 +1148,27 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
   const pace=(marchSpeed??plan?.speed??brisk*attackPace*nearPace)*pivotSpeed;
   const targetSpeed=pace*turnDrag*recoil*(1-.24*smooth(.32,1.15,Math.abs(slope)))*(objective&&marchSpeed===null?.36:1);
   const speedRate=rushing?(targetSpeed<t.speed?15:13):plan&&targetSpeed<t.speed?9:3.1;
-  t.speed=dorsal||turning?0:mix(t.speed,targetSpeed,response(speedRate,dt));
+  let vx,vz;
+  if(plan?.tactical){
+    const previousVelocity=t.tacticalVelocity??[fx*t.speed,0,fz*t.speed];
+    const heading=plan.travelYaw;
+    const weight=response(targetSpeed<.1?12:6.2,dt);
+    vx=mix(previousVelocity[0],Math.sin(heading)*targetSpeed,weight);
+    vz=mix(previousVelocity[2],Math.cos(heading)*targetSpeed,weight);
+    t.tacticalVelocity=[vx,0,vz];
+    t.speed=Math.hypot(vx,vz);
+  }else{
+    // Preserve only forward momentum when a lateral maneuver is interrupted
+    // by an attack. Special rush, tail, dorsal and beam movement are unchanged.
+    if(t.tacticalVelocity){
+      t.speed=Math.max(0,t.tacticalVelocity[0]*fx+t.tacticalVelocity[2]*fz);
+      t.tacticalVelocity=null;
+    }
+    t.speed=dorsal||turning?0:mix(t.speed,targetSpeed,response(speedRate,dt));
+    vx=fx*t.speed;vz=fz*t.speed;
+  }
   const slide=t.knock??[0,0,0];
-  const nextX=t.base[0]+(fx*t.speed+slide[0])*dt,nextZ=t.base[2]+(fz*t.speed+slide[2])*dt;
+  const nextX=t.base[0]+(vx+slide[0])*dt,nextZ=t.base[2]+(vz+slide[2])*dt;
   if(!rushing&&cityActive()&&time>=nextCityContact&&(t.speed>9||Math.hypot(slide[0],slide[2])>20)){
     nextCityContact=time+(breakingCity?.43:.53);
     const shoulder=[previous[0],previous[1]+(breakingCity?26:59),previous[2]];
@@ -1163,6 +1196,11 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
   }
   const travel=[t.base[0]-previous[0],0,t.base[2]-previous[2]];
   const travelSpeed=Math.hypot(travel[0],travel[2])/dt;
+  if(plan?.tactical){
+    noteGroundTravel(t.tactics.movement,time,dt,travel,plan);
+    // Do not accumulate velocity against a solid wall.
+    if(travelSpeed<2&&plan.demand>0)t.tacticalVelocity=[0,0,0];
+  }
   t.walk=mix(t.walk,smooth(4,marchSpeed!==null?26:90,travelSpeed),response(8.1,dt));
   for(const foot of t.feet)foot.pitch=0;
   if(turning){
@@ -1977,6 +2015,7 @@ function knockTitan(damage,spot,force){
   if(!reaction.resisted)t.stagger=time+.28+force*.002;
   t.knock=mul(unit([t.base[0]-giant.p[0],0,t.base[2]-giant.p[2]]),force*reaction.knockScale);
   if(reaction.interrupt){
+    cancelGroundManeuver(t.tactics.movement,time);
     if(attack?.ground)recordTitanOutcome(t.tactics,attack.spec.kind,time,"interrupted");
     clearTitanAttack();
     t.next=time+.75;
@@ -2106,7 +2145,7 @@ function aimAttack(dt,dist,height){
       }
     }
   }
-  if(!t.attack&&time>=t.next&&dist<TITAN_BREATH_RANGE&&onFoot&&time>=t.stagger){
+  if(!t.attack&&time>=t.next&&dist<TITAN_BREATH_RANGE&&onFoot&&time>=t.stagger&&!movementPausesAttack(t.tactics.movement,time)){
     const offset=sub(giant.p,t.base);
     const basis=axes(t.yaw,0);
     const choice=chooseTitanAttack(t.tactics,{
@@ -3101,7 +3140,7 @@ function sweepPoint(a,k){
        skill:titan.attack?.spec.kind??null,dist:Math.hypot(offset[0],offset[2]),bearing:angle(Math.atan2(offset[0],offset[2])-titan.yaw),
        speed:titan.speed,phase:phaseOf(titan.attack),recover:Math.max(0,titan.tactics.recoverUntil-time),
        cooldown:Object.fromEntries(Object.entries(titan.tactics.ready).map(([k,v])=>[k,Math.max(0,v-time)])),
-       decision:titan.tactics.decision,history:titan.tactics.history.slice()};
+       decision:titan.tactics.decision,history:titan.tactics.history.slice(),movement:{...titan.tactics.movement}};
    },
    get streetSweep(){return mission.streetSweep},atomicBursts,
    get titanVisible(){return titanVisible()},get enRoute(){return flying&&!inBattle()},
