@@ -25,7 +25,7 @@ import {dorsalAimRay,dorsalAttack,dorsalBow,dorsalCameraLead,dorsalCharge,dorsal
 import {beginTitanAttack,chooseTitanAttack,createTitanTactics,finishTitanAttack,groundTitanMovement,
   noticeTitanMelee,titanGuard,titanGuardPhase,titanGuardPose,tryTitanGuard,recordTitanOutcome} from "./titan-tactics.js";
 import {trackGroundBreath,titanHitReaction,titanState} from "./titan-ai-policy.js";
-import {closeAttacks,isCloseAttack,closePose,closeWindow,stompWave,stompContact} from "./titan-close.js";
+import {closeAttacks,isCloseAttack,closePose,closeWindow,stompWave,stompContact,frontContactAllowed,frontWeaponSegment} from "./titan-close.js";
 
 import {createGiantCamera} from "./giant-camera.js";
 
@@ -2328,13 +2328,18 @@ function closeStrike(a,phase,dt){
   const index=closeWindow(a.spec,phase,a.closeUsed);
   if(index<0)return;
   const {damage}=a.spec.contacts[index];
+  const front=kind==="claw"||kind==="bite";
+  if(front&&!frontContactAllowed(kind,t.base,t.yaw,giant.p))return;
   const segments=[];
   if(kind==="claw"){
     const arm=(index===0?a.side:-a.side)<0?0:1;
     const now=snapshot.claws?.[arm],old=previous.claws?.[arm];
-    if(now){segments.push([now.from,now.to,23]);if(old)segments.push([old.to,now.to,23]);}
+    if(now){
+      segments.push([now.from,now.to,29],frontWeaponSegment(kind,t.base,t.yaw,now.to));
+      if(old)segments.push([old.to,now.to,29]);
+    }
   }else if(kind==="bite"){
-    segments.push([rig.cores[3].p,rig.mouth,24],[previous.mouth,rig.mouth,24]);
+    segments.push([rig.cores[3].p,rig.mouth,30],[previous.mouth,rig.mouth,30],frontWeaponSegment(kind,t.base,t.yaw,rig.mouth));
   }else if(kind==="shortTail"){
     for(let i=1;i<rig.tail.length;i++){
       segments.push([rig.tail[i-1],rig.tail[i],26],[previous.tail[i],rig.tail[i],26]);
@@ -2348,15 +2353,19 @@ function closeStrike(a,phase,dt){
       contact={point:add(giant.p,[0,4,0]),head:false};
     }
   }else for(const [from,to,radius] of segments){
-    const hit=giantStrikeContact(from,to,[24,60,96],radius);
+    const hit=giantStrikeContact(from,to,front?[36,70,104,124]:[24,60,96],radius);
     if(!hit)continue;
-    // Do not hit through intact buildings between the weapon and the hero.
-    if(cityActive()&&liveBuildingContact(from,hit.point,5))continue;
+    // Check the full line to the hero, not merely the part of the weapon
+    // segment that lies closest to its hurtbox.
+    const target=add(giant.p,[0,hit.head?104:70,0]);
+    if(cityActive()&&liveBuildingContact(from,target,3))continue;
     if(!contact||hit.distance<contact.distance)contact=hit;
   }
   if(!contact)return;
   const guarded=giantGuarding();
-  if(!giantHit(damage,t.base,contact,false))return;
+  // A light first swipe should not push the hero out of the second swipe.
+  const impulse=kind==="claw"?{strength:index===0?.12:.65}:null;
+  if(!giantHit(damage,t.base,contact,false,impulse))return;
   a.closeUsed.add(index);
   if(guarded)a.blocked=true;else a.hit=true;
   if(t.attack!==a)return;

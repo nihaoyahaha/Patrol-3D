@@ -244,7 +244,7 @@ export function riggedKaijuController(scene,gltf){
       const limb=limbs[i],id=limb.id,{goal,basis}=ankles[i];
       plant(limb,goal,basis,legWeight);
       const arm=byPart.get("arm"+id),fore=byPart.get("fore"+id),hand=byPart.get("hand"+id);
-      const armWeight=Math.max(.54*walk,guard,active?.spec.kind==="rush"?attackPose*.92:0,(id==="L"?close.left:close.right)*release);
+      const armWeight=Math.max(.54*walk,guard,active?.spec.kind==="rush"?attackPose*.92:0,Math.min(1,(id==="L"?close.left:close.right)*1.35)*release);
       segment(limb.arm,limb.fore,vector(fore.p).sub(vector(arm.p)),armWeight);
       segment(limb.fore,limb.hand,vector(hand.p).sub(vector(fore.p)),armWeight);
       segment(limb.hand,limb.claw,vector(hand.b.forward),armWeight*.72);
@@ -261,6 +261,14 @@ export function riggedKaijuController(scene,gltf){
     }else{
       const weight=Math.max(.56*guard,impact*.48,attackPose*.64);
       const target=vector(guide.mouthForward).normalize();
+      if(close.bite>0){
+        // Extend the cervical chain rather than rotating only the skull.
+        const heading=vector(body.b.forward).setY(0).normalize();
+        segment(chest,neck,pitched(heading,.12),close.bite*.65);
+        segment(neck,neckMid,pitched(heading,-.04),close.bite*.9);
+        segment(neckMid,neckTip,pitched(heading,-.16),close.bite*.9);
+        segment(neckTip,head,pitched(heading,-.25),close.bite*.8);
+      }
       look(neck,axes.neck,target,Math.max(weight*.34,close.bite*.8));
       look(head,axes.head,target,Math.max(weight,close.bite));
       look(jaw,axes.jaw,target.clone().setY(target.y-.06-close.jaw*.65),Math.max(guard*.45,close.jaw,close.bite));

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {closeAttacks,closeCandidates,closePose,closeWindow,stompContact,stompWave} from "../src/titan-close.js";
+import {closeAttacks,closeCandidates,closePose,closeWindow,stompContact,stompWave,frontApproach,frontContactAllowed,frontWeaponSegment} from "../src/titan-close.js";
 import {createTitanTactics,chooseTitanAttack,beginTitanAttack,finishTitanAttack} from "../src/titan-tactics.js";
 test("close options distinguish front and flank and respect height",()=>{
   const all=()=>true,front=closeCandidates(105,0,0,all).map(v=>v[0]);
@@ -20,10 +20,10 @@ test("claw has two separate windows and alternating arms",()=>{
   const a=closeAttacks.claw,used=new Set();
   assert.equal(closeWindow(a,.15,used),0);used.add(0);
   assert.equal(closeWindow(a,.15,used),-1);
-  assert.equal(closeWindow(a,1.08,used),1);
-  assert.ok(a.contacts[1].from-a.contacts[0].to>.7);
+  assert.equal(closeWindow(a,1.20,used),1);
+  assert.ok(a.contacts[1].from-a.contacts[0].to>=.84);
   assert.ok(closePose("claw",.15,-1).left>.9);
-  assert.ok(closePose("claw",1.08,-1).right>.9);
+  assert.ok(closePose("claw",1.20,-1).right>.9);
 });
 test("stomp requires contact with expanding wave and allows jumping",()=>{
   assert.ok(stompContact(8+stompWave.speed*.4,0,.4,1/60));
@@ -35,4 +35,24 @@ test("close decision is integrated with existing scoring and cooldown",()=>{
   assert.equal(chooseTitanAttack(s,ctx).kind,"claw");
   beginTitanAttack(s,"claw",10);
   assert.notEqual(chooseTitanAttack(s,ctx).kind,"claw");
+});
+
+test("front attacks approach during windup but do not chase during contact",()=>{
+  assert.ok(frontApproach("claw",-.30,128,0)>0);
+  assert.ok(frontApproach("bite",-.30,130,0)>0);
+  assert.equal(frontApproach("claw",.15,128,0),0);
+  assert.equal(frontApproach("bite",-.30,94,0),0);
+  assert.equal(frontApproach("bite",-.30,130,1),0);
+});
+test("front capsule reaches nearby stationary opponent but not behind or out of range",()=>{
+  const base=[0,0,0],tip=[25,96,64],target=[0,0,112];
+  assert.ok(frontContactAllowed("claw",base,0,target));
+  assert.equal(frontContactAllowed("claw",base,0,[112,0,0]),false);
+  assert.equal(frontContactAllowed("bite",base,0,[0,0,160]),false);
+  const [from,end,radius]=frontWeaponSegment("claw",base,0,tip);
+  assert.deepEqual(from,tip);
+  assert.ok(Math.hypot(...end.map((v,i)=>v-from[i]))<=44+1e-9);
+  assert.ok(Math.hypot(end[0],end[1]-104,end[2]-112)<radius);
+  const [,biteEnd,biteRadius]=frontWeaponSegment("bite",base,0,[0,145,70]);
+  assert.ok(Math.hypot(biteEnd[0],biteEnd[1]-124,biteEnd[2]-112)<biteRadius);
 });

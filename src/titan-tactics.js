@@ -2,7 +2,7 @@ import {angle,mix,smooth} from "./math.js";
 import {dorsalCooldown} from "./titan-dorsal.js";
 import {rushAttack,rushLock,rushMotion} from "./titan-melee.js";
 import {BREATH_LOCK} from "./titan-cues.js";
-import {closeAttacks,closeCandidates,isCloseAttack} from "./titan-close.js";
+import {closeAttacks,closeCandidates,isCloseAttack,frontApproach} from "./titan-close.js";
 
 const recovery={tail:.97,rush:1.16,breath:1.03,dorsal:1.62,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.recovery]))};
 const cooldown={tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown,...Object.fromEntries(Object.values(closeAttacks).map(a=>[a.kind,a.cooldown]))};
@@ -110,8 +110,8 @@ export function groundTitanMovement(titan,time,delta,dist,phase){
       return {yaw:steering?face:attack.rushYaw??titan.yaw,speed,turn:steering?1.14:0};
     }
     if(isCloseAttack(kind)){
-      const steer=(kind==="claw"||kind==="bite")&&phase<-.20;
-      return {yaw:steer?face:titan.yaw,speed:0,turn:steer?.95:0};
+      const steer=(kind==="claw"||kind==="bite")&&phase<-.13;
+      return {yaw:steer?face:titan.yaw,speed:frontApproach(kind,phase,dist,bearing),turn:steer?1.55:0};
     }
     if(kind==="breath"){
       const aim=attack.breathAim??attack.dir;
