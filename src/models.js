@@ -1,85 +1,9 @@
 import * as THREE from "../vendor/three/build/three.module.js";
-import {makeJet,makeTitan,makeMissile,mounts} from "./blueprints.js";
+import {makeTitan,makeMissile} from "./blueprints.js";
+export {fighterParts} from "./fighter-model.js";
 const map=([x,y,z])=>[x,y,-z];
-const sym=(x,y,z,s)=>[x*s,y,z];
 const face=(points,color,glow=0)=>({points,color,glow});
 const part=(name,faces,pivot=[0,0,0],kind="")=>({name,faces,pivot,kind});
-
-function jetShell(){
-  const faces=makeJet();
-  const tips=["#4c4859","#383348","#353047","#2a293e"];
-  const shell=faces.filter(f=>!tips.includes(f.color)&&!["#eeaa63","#ad7555","#7f505b","#ffdab0"].includes(f.color)&&f.glow!==1);
-  const rings=[[.97,.71,7.38],[.68,.48,8.34],[.38,.27,9.62],[.032,.026,10.72]];
-  const sides=12;
-  for(let j=0;j<rings.length-1;j++)for(let i=0;i<sides;i++){
-    const p=(k,s)=>[Math.cos(s/12*Math.PI*2)*rings[k][0],.115+Math.sin(s/12*Math.PI*2)*rings[k][1],rings[k][2]];
-    shell.push(face([p(j,i),p(j,i+1),p(j+1,i+1),p(j+1,i)],i%3===1?"#3d4958":"#28303d"));
-  }
-  for(const s of [-1,1]){
-    for(let i=0;i<8;i++){
-      const x=1.55+i*.28,z=1.45-i*.42;
-      const y=.302-i*.016;
-      shell.push(face([sym(x,y,z,s),sym(x+.12,y,z-.17,s),sym(x+.29,y,z-.67,s),sym(x+.16,y,z-.65,s)],"#434b58"));
-    }
-    // Machined inlet lip, distressed panel accents and navigation lens.
-    shell.push(face([sym(1.13,.06,2.53,s),sym(2.38,.11,2.29,s),sym(2.55,-.07,2.08,s),sym(1.06,-.12,2.46,s)],"#bcc2c3"));
-    shell.push(face([sym(1.12,-.91,2.75,s),sym(2.06,-.71,2.62,s),sym(2.24,-.47,2.34,s),sym(1.10,-.67,2.59,s)],"#19202a"));
-    for(const [x,z,a,b] of [[2.8,-.45,1.37,.36],[6.6,-1.22,.95,.41],[6.8,-2.58,1.17,.43],[3.1,-2.63,.72,.53]]){
-      const h=.246-(x-1.5)*.018;
-      shell.push(face([sym(x,h,z,s),sym(x+a*.8,h-.012,z-.36,s),sym(x+a,h-.018,z-b-.32,s),sym(x+a*.38,h-.011,z-b-.55,s),sym(x-.2,h,z-.24,s)],iColor(x)));
-    }
-    shell.push(face([sym(9.36,.13,-1.83,s),sym(9.69,.09,-1.85,s),sym(9.54,.08,-2.18,s),sym(9.30,.13,-2.17,s)],s<0?"#ff5b60":"#65eab8",2));
-  }
-  for(const side of [-1,1]){
-    const nozzle=(r,z,i)=>[side*1.55+Math.cos(i*Math.PI/10)*r,-.08+Math.sin(i*Math.PI/10)*r,z];
-    const rings=[[.814,-6.81],[.77,-7.20],[.687,-7.52],[.579,-7.53],[.46,-7.17]];
-    for(let k=0;k<rings.length-1;k++)for(let j=0;j<20;j++){
-      const a=rings[k],b=rings[k+1];
-      const tone=k===0?(j%2?"#55535e":"#74717a"):k===1?(j%2?"#42464c":"#72757a"):k===2?"#a39ba0":"#242127";
-      shell.push(face([nozzle(...a,j),nozzle(...a,j+1),nozzle(...b,j+1),nozzle(...b,j)],tone));
-    }
-    const cap=Array.from({length:20},(_,i)=>nozzle(.419,-7.12,i));
-    shell.push(face(cap,"#573428",1));
-    const flame=Array.from({length:20},(_,i)=>nozzle(.25,-7.14,i));
-    shell.push(face(flame,"#af5934",1));
-  }
-  return shell;
-}
-function iColor(x){return x>6.7?"#5b6a7b":x>5?"#a0abb2":"#798696";}
-function canopy(){
-  const rings=[[.17,.03,6.53],[.57,.50,5.35],[.76,.88,3.65],[.70,.64,2.08],[.34,.20,1.17]];
-  const f=[];
-  const point=(j,i)=>[rings[j][0]*Math.cos(i*Math.PI/10),1.05+rings[j][1]*Math.sin(i*Math.PI/10),rings[j][2]];
-  for(let j=0;j<rings.length-1;j++)for(let i=0;i<10;i++){
-    const color=i>2&&i<6?(j<2?"#e9a261":"#cf904d"):(i===1||i===8?"#9c603d":"#ae7744");
-    f.push(face([point(j,i),point(j,i+1),point(j+1,i+1),point(j+1,i)],color));
-  }
-  return f;
-}
-function controlSurface(name,pivot,points,color){
-  const top=points.map(p=>p.map((v,k)=>v-pivot[k]));
-  const bottom=top.map(([x,y,z])=>[x,y-.074,z]);
-  return part(name,[face(top,color),face([...bottom].reverse(),"#4d586b"),...top.map((p,i)=>{
-    const j=(i+1)%top.length;
-    return face([p,top[j],bottom[j],bottom[i]],"#464d5a");
-  })],pivot);
-}
-export function fighterParts(){
-  const pieces=[part("Airframe",jetShell()),part("Canopy",canopy(),[0,0,0],"canopy")];
-  for(const s of [-1,1]){
-    const suffix=s<0?"L":"R";
-    pieces.push(controlSurface("Aileron_"+suffix,sym(7.1,.11,-2.9,s),
-      [sym(5.6,.15,-2.88,s),sym(9.47,.09,-2.65,s),sym(9.31,.08,-3.45,s),sym(5.30,.14,-3.67,s)],"#acb3bb"));
-    pieces.push(controlSurface("Elevator_"+suffix,sym(2.15,.19,-5.74,s),
-      [sym(1.59,.26,-5.57,s),sym(4.8,.10,-5.77,s),sym(4.44,.11,-6.51,s),sym(1.47,.32,-6.89,s)],"#8594a6"));
-    pieces.push(controlSurface("Rudder_"+suffix,sym(2.40,2.6,-5.91,s),
-      [sym(2.37,2.46,-5.92,s),sym(2.75,3.28,-6.06,s),sym(2.86,3.28,-6.75,s),sym(2.30,2.31,-7.04,s)],"#68788b"));
-    pieces.push(part("Nozzle_"+suffix,[],sym(1.56,-.07,-7.25,s)));
-    pieces.push(part("Wingtip_"+suffix,[],sym(9.46,.09,-2.95,s)));
-  }
-  mounts.forEach((p,i)=>pieces.push(part("Hardpoint_"+i,[],p)));
-  return pieces;
-}
 
 function plates(faces){
   const extra=[];
@@ -107,8 +31,10 @@ export const missileParts=()=>[part("Missile",makeMissile(),[0,0,0],"missile")];
 function material(kind,glow){
   let result;
   if(glow>0){
-    result=new THREE.MeshStandardMaterial({vertexColors:true,emissive:kind==="head"?0xff8651:kind==="fin"?0xae318e:0xf68c53,
-      emissiveIntensity:kind==="fin"?.14:kind==="head"?.56:.39,roughness:.51,side:THREE.DoubleSide});
+    const navigation=kind==="navRed"||kind==="navGreen";
+    const tint={head:0xff8651,fin:0xae318e,navRed:0xe84851,navGreen:0x58d4ae};
+    result=new THREE.MeshStandardMaterial({vertexColors:true,emissive:tint[kind]??0xf68c53,
+      emissiveIntensity:navigation?.81:kind==="fin"?.14:kind==="head"?.56:.39,roughness:.51,side:THREE.DoubleSide});
     result.userData.energy=true;
   }else if(kind==="canopy"){
     result=new THREE.MeshPhysicalMaterial({vertexColors:true,metalness:.62,roughness:.19,clearcoat:1,
@@ -117,8 +43,9 @@ function material(kind,glow){
     result=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.59,metalness:.17,
       emissive:0x526783,emissiveIntensity:.30,side:THREE.DoubleSide});
   }else{
-    const hull=kind==="";
-    result=new THREE.MeshStandardMaterial({vertexColors:true,roughness:hull?.55:.84,metalness:hull?.34:.035,side:THREE.DoubleSide});
+    const hull=kind===""||kind==="airframe"||kind==="control";
+    result=new THREE.MeshStandardMaterial({vertexColors:true,roughness:kind==="airframe"?.47:hull?.55:.84,
+      metalness:kind==="airframe"?.43:hull?.34:.035,side:THREE.DoubleSide});
   }
   result.name=kind+"."+glow;
   return result;

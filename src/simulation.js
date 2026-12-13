@@ -1,6 +1,6 @@
 import {firstContact,giantCombat,strikeOf} from "./giant-combat.js";
 import {airBreathAngles,footAnchor,poseImportedTitan,importedGuidance} from "./kaiju-profile.js";
-import {add,sub,mul,dot,cross,unit,blend,mix,clamp,smooth,mod,angle,TAU,PI,axes,bone,local} from './math.js';
+import {add,sub,mul,dot,cross,unit,blend,mix,clamp,smooth,mod,angle,TAU,PI,axes,bone,local,distanceToSegment} from './math.js';
 import {flightBoostKey,flightConfig,flightGunKey,readFlightKeys} from './flight-config.js';
 import {missileNozzle} from './blueprints.js';
 import {clipAirframe,clipChaseEye} from './airframe-collision.js';
@@ -1641,11 +1641,6 @@ function hurtTitan(amount,p,{missile=false,guarded=false}={}){
     giantCamera.impact(.13);
   }
   if(titan.hp===0)startTitanDetonation();
-}
-function distanceToSegment(p,a,b){
-  const ab=sub(b,a),ap=sub(p,a);
-  const k=clamp(dot(ap,ab)/Math.max(.001,dot(ab,ab)),0,1);
-  return Math.hypot(...sub(ap,mul(ab,k)));
 }
 function giantStrikeContact(a,b,heights,radius){
   const segment=sub(b,a),lengthSq=Math.max(.001,dot(segment,segment));

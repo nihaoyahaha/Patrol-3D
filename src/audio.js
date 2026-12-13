@@ -1,5 +1,5 @@
 import {dorsalPlantTime} from "./titan-dorsal.js";
-import {smooth} from "./math.js";
+import {distanceToSegment,smooth} from "./math.js";
 
 const musicTracks={
   takeoff:new URL("../assets/music/neon.mp3",import.meta.url).href,
@@ -7,6 +7,7 @@ const musicTracks={
   giant:new URL("../assets/music/big-rock.mp3",import.meta.url).href
 };
 const effectFiles={
+  rackRelease:new URL("../assets/sfx/missile-launch.mp3",import.meta.url).href,
   aircraftTakeoff:new URL("../assets/sfx/aircraft-takeoff.mp3",import.meta.url).href,
   afterburner:new URL("../assets/sfx/afterburner.mp3",import.meta.url).href,
   flightWind:new URL("../assets/sfx/aircraft-flight-wind.mp3",import.meta.url).href,
@@ -14,7 +15,6 @@ const effectFiles={
   aircraftDamageWarning:new URL("../assets/sfx/aircraft-damage-warning.mp3",import.meta.url).href,
   aircraftCrashGround:new URL("../assets/sfx/aircraft-crash-ground.mp3",import.meta.url).href,
   aircraftCrashWater:new URL("../assets/sfx/aircraft-crash-water.mp3",import.meta.url).href,
-  rackRelease:new URL("../assets/sfx/missile-launch.mp3",import.meta.url).href,
   missileImpact:new URL("../assets/sfx/missile-impact.mp3",import.meta.url).href,
   gun:new URL("../assets/sfx/aircraft-gun.mp3",import.meta.url).href,
   gunTitanHit:new URL("../assets/sfx/aircraft-gun-titan-hit.mp3",import.meta.url).href,
@@ -63,7 +63,6 @@ const actionCues={
   aircraftDamageWarning:{offset:0,duration:1.14,volume:.86},
   aircraftCrashGround:{offset:0,duration:1.46,volume:.91},
   aircraftCrashWater:{offset:.13,duration:1.59,volume:1.08},
-  rackRelease:{offset:.065,duration:.19,volume:.82},
   gunTitanHit:{offset:.155,duration:.19,volume:.80,gap:.21},
   vehicleBlast:{offset:0,duration:1.48,volume:.62,gap:1.15,scaled:true},
   titanBlast:{offset:.045,duration:1.76,volume:1.13},
@@ -152,6 +151,7 @@ export function createAudio(music){
   let breathVoice=null,chargeVoice=null,roarVoice=null,nextRoarAt=-Infinity,roarIndex=0;
   let windVoice=null,radarLatched=false,lastRadarLockAt=-Infinity;
   let nextEnvironmentAt=-Infinity;
+  let rackReleaseUntil=null;
   const titanStepIndex={titanLandStep:0,titanWaterStep:0};
   const effectBuffers=new Map(),playingEffects=new Set(),nextActionAt=new Map(),environmentLayers=new Map();
   function setup(){
@@ -204,6 +204,22 @@ export function createAudio(music){
     source.onended=()=>{playingEffects.delete(source);source.disconnect();gain.disconnect();};
     source.start(0,offset);
     return {source,gain,startedAt:context.currentTime};
+  }
+  function playTimedEffect(buffer,offset,duration,volume){
+    const {source,gain,startedAt}=playEffect(buffer,{offset,volume:0});
+    gain.gain.setValueAtTime(0,startedAt);
+    gain.gain.linearRampToValueAtTime(volume,startedAt+.008);
+    gain.gain.setTargetAtTime(0,startedAt+duration-.08,.02);
+    source.stop(startedAt+duration);
+    return startedAt;
+  }
+  function updateRackRelease(){
+    if(performance.now()>rackReleaseUntil){rackReleaseUntil=null;return;}
+    const {buffer,failed}=loadEffect(effectFiles.rackRelease);
+    if(failed){rackReleaseUntil=null;return;}
+    if(!buffer)return;
+    rackReleaseUntil=null;
+    playEffect(buffer,{volume:.98});
   }
   function releaseGun(){
     const {source,gain,startedAt}=gunVoice;
@@ -310,15 +326,27 @@ export function createAudio(music){
       radarLatched=false;
     }
   }
-  function updateBreath(breathing){
-    if(breathing){
-      if(breathVoice)return;
-      const {buffer}=loadEffect(effectFiles.atomicBreath);
-      if(!buffer)return;
-      breathVoice=playEffect(buffer,{
-        loopStart:breathLoopStart,loopEnd:buffer.duration,volume:.72,output:masterLimiter
-      });
-      effectsGain.gain.setTargetAtTime(effectsVolume*.84,context.currentTime,.018);
+  function updateBreath(sim,advancing){
+    const beam=advancing?sim.breathBeam:null;
+    if(beam){
+      const observer=sim.giant.phase==="flight"?sim.flight.p:sim.giant.p;
+      const distance=distanceToSegment(observer,beam.from,beam.end);
+      const proximity=1-smooth(140,1900,distance);
+      if(!breathVoice){
+        if(!proximity)return;
+        const {buffer}=loadEffect(effectFiles.atomicBreath);
+        if(!buffer)return;
+        breathVoice={...playEffect(buffer,{
+          loopStart:breathLoopStart,loopEnd:buffer.duration,volume:0,output:masterLimiter
+        }),level:-1};
+      }
+      const level=.46*proximity;
+      if((level===0&&breathVoice.level!==0)||Math.abs(level-breathVoice.level)>.004){
+        const now=context.currentTime;
+        breathVoice.gain.gain.setTargetAtTime(level,now,.045);
+        effectsGain.gain.setTargetAtTime(effectsVolume*(1-.09*proximity),now,.055);
+        breathVoice.level=level;
+      }
     }else if(breathVoice){
       const {source,gain}=breathVoice;
       const now=context.currentTime;
@@ -359,7 +387,7 @@ export function createAudio(music){
     if(!buffer||roarVoice)return;
     const [offset,end]=roarCues[roarIndex];
     roarIndex=(roarIndex+1)%roarCues.length;
-    const {source,startedAt}=playEffect(buffer,{offset,volume:.47});
+    const {source,startedAt}=playEffect(buffer,{offset,volume:.34});
     roarVoice=source;
     nextRoarAt=startedAt+roarInterval;
     source.addEventListener("ended",()=>{if(roarVoice===source)roarVoice=null;},{once:true});
@@ -377,6 +405,7 @@ export function createAudio(music){
     for(const source of playingEffects)source.stop();
     playingEffects.clear();
     gunVoice=afterburnerVoice=breathVoice=chargeVoice=roarVoice=windVoice=null;
+    rackReleaseUntil=null;
     radarLatched=false;
     lastRadarLockAt=-Infinity;
     nextActionAt.clear();
@@ -398,6 +427,15 @@ export function createAudio(music){
       stopEffects();
       return;
     }
+    if(type==="rackRelease"){
+      if(!context||!active||document.hidden)return;
+      const url=effectFiles.rackRelease;
+      if(effectBuffers.get(url)?.failed)effectBuffers.delete(url);
+      // Give the first shot time to decode or resume audio without replaying stale shots.
+      rackReleaseUntil=performance.now()+350;
+      if(context.state==="running")updateRackRelease();
+      return;
+    }
     const punch=type==="giantPunchHit"?punchCues[detail%punchCues.length]:null;
     const url=punch?.url??effectFiles[type];
     if(!url||!active||context?.state!=="running"||document.hidden)return;
@@ -412,11 +450,7 @@ export function createAudio(music){
       const {duration}=action;
       const offset=step?step.offsets[titanStepIndex[type]++%step.offsets.length]:action.offset;
       const volume=action.volume*(step||action.scaled?detail:1);
-      const {source,gain,startedAt}=playEffect(clip.buffer,{offset,volume:0});
-      gain.gain.setValueAtTime(0,startedAt);
-      gain.gain.linearRampToValueAtTime(volume,startedAt+.008);
-      gain.gain.setTargetAtTime(0,startedAt+duration-.08,.02);
-      source.stop(startedAt+duration);
+      const startedAt=playTimedEffect(clip.buffer,offset,duration,volume);
       if(action.gap)nextActionAt.set(type,startedAt+action.gap);
       return true;
     }
@@ -546,13 +580,14 @@ export function createAudio(music){
   }
   function tick(sim,advancing=true,missileLocked=false){
     if(!active||context?.state!=="running")return;
+    if(advancing&&rackReleaseUntil!==null)updateRackRelease();
     if(gunVoice&&!sim.gunFiring)releaseGun();
     updateAfterburner(sim.afterburnerActive);
     updateFlightWind(sim,advancing);
     updateEnvironment(sim,advancing);
     updateRadarLock(advancing&&missileLocked);
     updateTitanCharge(sim,advancing);
-    updateBreath(advancing&&Boolean(sim.breathBeam));
+    updateBreath(sim,advancing);
     updateMusic(sim);
     updateRoar(sim);
   }

@@ -10,6 +10,11 @@ export const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 export const cross = (a,b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 export const unit = a => mul(a,1/(Math.hypot(...a)||1));
 export const blend = (a,b,t) => a.map((n,i)=>mix(n,b[i],t));
+export function distanceToSegment(p,a,b){
+  const ab=sub(b,a),ap=sub(p,a);
+  const k=clamp(dot(ap,ab)/Math.max(.001,dot(ab,ab)),0,1);
+  return Math.hypot(...sub(ap,mul(ab,k)));
+}
 export const mod = (a,b) => ((a%b)+b)%b;
 export const angle = a => mod(a+PI,TAU)-PI;
 export function axes(yaw,pitch,bank=0){

@@ -35,18 +35,19 @@ def make_material(kind, glow):
     paint = tree.nodes.new("ShaderNodeVertexColor")
     paint.layer_name = "Paint"
     tree.links.new(paint.outputs["Color"], bsdf.inputs["Base Color"])
-    hull = kind == ""
-    bsdf.inputs["Roughness"].default_value = 0.55 if hull else 0.84
-    bsdf.inputs["Metallic"].default_value = 0.34 if hull else 0.035
+    hull = kind in ("", "airframe", "control")
+    bsdf.inputs["Roughness"].default_value = 0.47 if kind == "airframe" else 0.55 if hull else 0.84
+    bsdf.inputs["Metallic"].default_value = 0.43 if kind == "airframe" else 0.34 if hull else 0.035
     if kind == "canopy":
         bsdf.inputs["Metallic"].default_value = 0.62
         bsdf.inputs["Roughness"].default_value = 0.19
         bsdf.inputs["Coat Weight"].default_value = 1.0
         bsdf.inputs["Coat Roughness"].default_value = 0.12
     if glow:
-        tint = "#ff8651" if kind == "head" else "#ae318e" if kind == "fin" else "#f68c53"
-        bsdf.inputs["Emission Color"].default_value = rgba(tint)
-        bsdf.inputs["Emission Strength"].default_value = 0.14 if kind == "fin" else 0.56 if kind == "head" else 0.39
+        tint = {"head": "#ff8651", "fin": "#ae318e", "navRed": "#e84851", "navGreen": "#58d4ae"}
+        strength = {"head": 0.56, "fin": 0.14, "navRed": 0.81, "navGreen": 0.81}
+        bsdf.inputs["Emission Color"].default_value = rgba(tint.get(kind, "#f68c53"))
+        bsdf.inputs["Emission Strength"].default_value = strength.get(kind, 0.39)
         bsdf.inputs["Roughness"].default_value = 0.51
     return mat
 
