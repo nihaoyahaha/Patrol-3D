@@ -1,4 +1,4 @@
-import {flightGunKey,flightKeyCodes} from "./flight-config.js";
+import {flightGunKey,flightKeyCodes,flightMissileKey} from "./flight-config.js";
 import {giantMoveKeyCodes} from "./giant.js";
 import {giantCombat} from "./giant-combat.js";
 
@@ -13,12 +13,14 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
     input.x=Math.max(-1,Math.min(1,(x-r.left)/r.width*2-1));
     input.y=Math.max(-1,Math.min(1,(y-r.top)/r.height*2-1));
   }
-  const begin=()=>{sim.begin();ui.start.blur();};
+  const begin=()=>{if(!ui.start.disabled){sim.begin();ui.start.blur();}};
   const inFlight=()=>!blocked()&&sim.flying&&!sim.won&&sim.titan.dead<0&&sim.giant.phase==="flight";
   const canSteer=()=>inFlight()||!blocked()&&sim.groundCombat;
   const fire=()=>{if(sim.groundCombat)sim.giantPunch();else sim.shoot();};
   ui.start.addEventListener("click",begin);
-  ui["giant-practice"].addEventListener("click",()=>{sim.restart("giant");ui["giant-practice"].blur();});
+  for(const button of [ui["start-practice"],ui["giant-practice"]]){
+    button.addEventListener("click",()=>{sim.restart("giant");button.blur();});
+  }
   ui["base-sortie"].addEventListener("click",()=>{sim.restart("base");ui["base-sortie"].blur();});
   ui.view.addEventListener("click",event=>{sim.cycle();if(event.detail>0)ui.view.blur();});
   ui.again.addEventListener("click",()=>{sim.restart(sim.giantPractice?"giant":"base");ui.again.blur();});
@@ -75,7 +77,7 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
   window.addEventListener("keydown",event=>{
     if(blocked()||event.altKey||event.ctrlKey||event.metaKey)return;
     const {code,repeat}=event;
-    if(code==="Enter"&&!repeat&&!sim.flying){event.preventDefault();begin();}
+    if(code==="Enter"&&!repeat&&!sim.flying&&!event.target?.closest?.("button")){event.preventDefault();begin();}
     if(sim.groundCombat){
       const stamp=event.timeStamp/1000,inputWindow=giantCombat.energyThrow.inputWindow;
       if(code==="KeyZ"){
@@ -126,7 +128,7 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
       if(!repeat)input.keys.add(code);
       return;
     }
-    const action=code==="KeyV"?sim.cycle:code==="KeyF"?fire:null;
+    const action=code==="KeyV"?sim.cycle:code===flightMissileKey?fire:null;
     if(action){event.preventDefault();if(!repeat)action();}
   });
 }

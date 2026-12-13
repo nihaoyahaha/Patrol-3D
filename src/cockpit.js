@@ -323,7 +323,7 @@ export function createCockpit(canvas){
     polygon([[x+ux*8,y+uy*8],[x-ux*5-uy*5,y-uy*5+ux*5],[x-ux*5+uy*5,y-uy*5-ux*5]],tint);
     text("航标",x-ux*22,y-uy*22+4,tint,11,"center");
   }
-  function draw(sim,{touch=false,warningBottom=74}={}){
+  function draw(sim,{touch=false,warningBottom=74}={},missileAim=null){
     ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
     if(!sim.flying)return 0;
     if(sim.titan.detonation){
@@ -370,7 +370,7 @@ export function createCockpit(canvas){
         text(feet(sim.flight.p[1])+" 英尺",21,height-23,"#f6ddbc",13,"left",true);
       }
       const exterior=sim.mode!==2?gameplayHud*(t?smooth(.32,.86,t.t):1):0;
-      const aim=sim.missileSolution(view);
+      const aim=missileAim??sim.missileSolution(view);
       const reticle=aimReticle(sim,view,y,warningBottom,Math.max(exterior,opacity),aim);
       if(sim.enRoute)navigationHud(sim,view,y,warningBottom);
       else if(sim.armed)targetHud(sim,view,y,warningBottom,touch,reticle,aim);

@@ -32,15 +32,15 @@ function launchSample(values,frame){
   return mix(values[i],values[Math.min(i+1,values.length-1)],at-i)*tigaConfig.scale;
 }
 
-export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockback=()=>{}){
+export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockback=()=>{},onKnockbackLand=()=>{}){
   const hero={};
   const rollProfile=stepProfiles?.forwardRoll,throwProfile=stepProfiles?.energyThrow;
   function reset(){
     Object.assign(hero,{phase:"flight",hp:GIANT_HP,p:[0,0,0],yaw:0,lookYaw:0,scale:0,
       stride:0,pace:0,speed:0,vy:0,air:false,vel:[0,0,0],travel:[0,0,0],feet:null,leadFoot:0,gait:0,footContact:null,moveStep:null,
-      jumpAt:-Infinity,landing:-Infinity,forwardTapAt:-Infinity,forwardRoll:null,throwing:null,
+      jumpAt:-Infinity,landing:-Infinity,knockedBack:false,forwardTapAt:-Infinity,forwardRoll:null,throwing:null,
       hit:-Infinity,reaction:null,fall:-1,defeatStage:0,guardUntil:0,guardAt:-Infinity,guardHit:-Infinity,push:[0,0,0],
-      combo:0,groundKickIndex:0,swing:null,nextPunch:0,nextChain:0,beam:null,beamStart:-Infinity,
+      combo:0,punchHits:0,groundKickIndex:0,swing:null,nextPunch:0,nextChain:0,beam:null,beamStart:-Infinity,
       beamReady:0,beamSparks:0,beamImpact:null,beamFinale:null,beamFinishAt:-Infinity,
       beamEnded:true,beamReleased:false,clash:null,pressure:0,clashTap:-Infinity,
       timerAt:0});
@@ -209,7 +209,9 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
       hero.nextPunch=time+strikeOf(hero.swing).recoveryEnd;hero.nextChain=0;
       return true;
     }
-    hero.combo=time<hero.nextChain?(hero.combo+1)%STRIKES.length:0;
+    const chaining=time<hero.nextChain;
+    hero.combo=chaining?(hero.combo+1)%STRIKES.length:0;
+    if(!chaining)hero.punchHits=0;
     hero.swing={at:time,index:hero.combo,groundKick:false,hit:false,contactIndex:0,queued:false};
     const {recoveryEnd}=STRIKES[hero.combo];
     hero.nextPunch=time+recoveryEnd;hero.nextChain=hero.nextPunch+giantCombat.chainGrace;
@@ -240,7 +242,7 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
     hero.beam=hero.clash=hero.beamImpact=null;
     hero.beamEnded=true;hero.beamFinishAt=-Infinity;
     if(hero.hp===0){
-      hero.fall=time;hero.phase="down";hero.reaction=null;
+      hero.fall=time;hero.phase="down";hero.reaction=null;hero.knockedBack=false;
     }else if(kind==="flyingBack"&&stepProfiles?.flyingBack){
       launchBack(time,d,force,impulse?Math.atan2(-d[0],-d[2]):hero.yaw);
     }else{
@@ -251,7 +253,7 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
   }
   function launchBack(time,direction,force,yaw=Math.atan2(-direction[0],-direction[2])){
     const profile=stepProfiles?.flyingBack;
-    hero.air=true;hero.vel=[0,0,0];hero.push=[0,0,0];hero.vy=0;
+    hero.air=true;hero.knockedBack=true;hero.vel=[0,0,0];hero.push=[0,0,0];hero.vy=0;
     if(profile){
       hero.reaction={clip:profile.clip,at:time,until:time+profile.duration,launch:{
         profile,direction,force,yaw,lift:Math.max(0,hero.p[1]-stand(hero.p[0],hero.p[2]))
@@ -346,8 +348,11 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
     }else if(hero.air){hero.vy-=149*dt;p[1]=Math.max(settled,before[1]+hero.vy*dt);}
     else p[1]=settled;
     const stuck=hero.air&&(launch?launchAge>=launch.profile.landingAt:p[1]<=settled+.001&&hero.vy<=0);
-    if(stuck){hero.air=false;hero.vy=0;hero.landing=time;}
     hero.p=p;
+    if(stuck){
+      hero.air=false;hero.vy=0;hero.landing=time;
+      if(hero.knockedBack){hero.knockedBack=false;onKnockbackLand();}
+    }
     hero.travel=[(p[0]-before[0])/dt,0,(p[2]-before[2])/dt];
     const travel=Math.hypot(p[0]-before[0],p[2]-before[2]);
     hero.speed=travel/dt;hero.pace=mix(hero.pace,clamp(hero.speed/60,0,1),1-Math.exp(-dt*11));

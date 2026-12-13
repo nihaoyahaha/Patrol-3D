@@ -12,28 +12,58 @@ import {dorsalTurnEnd} from "./titan-dorsal.js";
 import {titanGuardPhase} from "./titan-tactics.js";
 import {transformationCue} from "./transformation.js";
 
-const ids=["stage","world","instruments","boss","boss-percent","warning","intro","start","loading","load-fill","load-label",
+const ids=["stage","world","instruments","boss","boss-percent","warning","intro","start","start-practice","loading","load-fill","load-label","load-percent","load-progress",
   "combat","view","view-name","touch","boost","fire","air-gun","gun-hint","touch-kick","touch-ground-kick","touch-throw","throw-hint","throw-state","victory","again","quick-replay","kill-time",
   "sortie","sortie-phase","sortie-range","sortie-note","ammo","sound","steering","steering-hint",
   "player-state","player-label","player-percent","transform-status","transform-text","light-flash",
   "light-request","light-status","light-timer",
   "flight-controls","giant-controls","forward-roll-hint","touch-hint","victory-title","result-label","giant-practice","base-sortie","district-name","district-detail","city-survey"];
 const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
+const shell=ui.stage.closest(".shell");
 const write=(id,text)=>{if(ui[id].textContent!==String(text))ui[id].textContent=text;};
-const audio=createAudio();
+const audio=createAudio(document.getElementById("bgm"));
+function soundUnavailable(){
+  ui.sound.setAttribute("aria-pressed","false");
+  ui.sound.querySelector("span").textContent="声音不可用";
+  ui.sound.disabled=true;
+}
+function startAudio(){
+  if(ui.sound.disabled)return;
+  audio.start(session?.sim).catch(error=>{
+    if(error.name!=="NotAllowedError")soundUnavailable();
+  });
+}
+function unlockAudio(event){
+  if(!event.repeat&&!ui.sound.contains(event.target))startAudio();
+}
+document.addEventListener("pointerup",unlockAudio,true);
+document.addEventListener("click",unlockAudio);
 ui.sound.addEventListener("click",async ()=>{
   try{
-    const active=await audio.toggle();
+    const active=await audio.toggle(session?.sim);
     ui.sound.setAttribute("aria-pressed",String(active));
     ui.sound.querySelector("span").textContent=active?"声音：开":"声音：关";
   }catch{
-    ui.sound.querySelector("span").textContent="声音不可用";
-    ui.sound.disabled=true;
+    soundUnavailable();
   }
 });
+document.addEventListener("visibilitychange",()=>{if(document.hidden)audio.pause();});
 function progress(amount){
-  ui["load-fill"].style.width=amount+"%";
-  if(amount>=87)write("load-label",amount>=96?"正在准备出击":"正在装配机体");
+  const percent=Math.round(clamp(amount,0,100));
+  ui["load-fill"].style.width=percent+"%";
+  write("load-percent",percent+"%");
+  ui["load-progress"].setAttribute("aria-valuenow",String(percent));
+  if(percent>=87)write("load-label",percent>=96?"正在准备出击":"正在装配机体");
+}
+function showLoadError(message){
+  shell.classList.add("title-screen");
+  ui.intro.hidden=false;
+  ui.combat.hidden=true;
+  ui.victory.hidden=true;
+  ui.loading.hidden=false;
+  ui.start.disabled=ui["start-practice"].disabled=true;
+  ui["load-percent"].hidden=ui["load-progress"].hidden=true;
+  write("load-label",message);
 }
 function refresh(sim){
   const alive=sim.titan.dead<0,screenTouch=document.body.classList.contains("touch-screen");
@@ -71,7 +101,7 @@ function refresh(sim){
   ui["air-gun"].classList.toggle("active",sim.gunFiring);
   ui["gun-hint"].classList.toggle("secured",!sim.canFireGun);
   ui.boost.hidden=!air;
-  ui.boost.classList.toggle("active",air&&sim.input.boosts.size>0);
+  ui.boost.classList.toggle("active",sim.afterburnerActive);
   const ammunition=ui.ammo.closest(".ammunition");
   ammunition.hidden=!air;ammunition.classList.toggle("secured",!sim.canLaunchMissile);
   ammunition.classList.toggle("cool",missileCooldown>0);
@@ -113,7 +143,7 @@ function refresh(sim){
     write("sortie-range","距目标 "+metres.toLocaleString("zh-CN")+" 米");
     write("sortie-phase",arrival?"发现巨兽":takingOff?"TCP 总部起飞":sim.crossingBay?"跨越东京湾":"深入东京市中心");
     write("sortie-note",streetWarning||(arrival?"巨兽正在袭击街区 · 准备拦截":takingOff?
-      (sim.runwayRoll?(screenTouch?"长按加力 · 达到速度后自动离地":"Shift 加力 · "+liftKey+" 提前拉升 · 支持自动离地"):"离地成功 · 收起起落架"):
+      (sim.runwayRoll?(screenTouch?"长按加力 · 达到速度后自动离地":"空格加力 · "+liftKey+" 提前拉升 · 支持自动离地"):"离地成功 · 收起起落架"):
       sim.flight.gear>.02?"收起起落架 · 市中心请求支援":cityUnderAttack?"巨兽正沿街袭城 · 跟随航标拦截":
       sim.crossingBay?"保持航向 · 目标在市中心":"城区已起火 · 跟随航标拦截"));
     ui.sortie.classList.toggle("contact",arrival);
@@ -178,7 +208,7 @@ export const boot=(async ()=>{
   const scene=await createRenderer(ui.world,field,progress);
   const sim=createSimulation(field.ground,audio.event,scene.harbor.roof,scene.giantSteps,true);
   sim.selectTitanModel(scene.assetSources[1]==="custom-glb",scene.titanRig);
-  if(new URLSearchParams(location.search).get("mode")!=="flight")sim.restart("giant");
+  if(new URLSearchParams(location.search).get("mode")==="giant")sim.restart("giant");
   const cockpit=createCockpit(ui.instruments);
   const stats={frames:0,lastFrame:0};
   let last=0,dpr=0,width=0,height=0,raf=0,running=true;
@@ -223,8 +253,10 @@ export const boot=(async ()=>{
     cockpit.size(w,h,dpr);
   }
   function draw(){
+    shell.classList.toggle("title-screen",!sim.flying);
     resize();
     const hud=refresh(sim);
+    if(!sim.flying)return false;
     const canyon=canSeeCanyon();
     const touring=survey!==null;
     ui["city-survey"].hidden=(!sim.giantPractice&&!canyon&&!touring)||sim.titan.dead>=0||sim.failed||Boolean(sim.flightEmergency);
@@ -239,10 +271,12 @@ export const boot=(async ()=>{
       return;
     }
     scene.render(sim);
-    const deck=cockpit.draw(sim,hud);
+    const aim=sim.canLaunchMissile?sim.missileSolution(sim.view):null;
+    const deck=cockpit.draw(sim,hud,aim);
     if(hud.touch)ui.stage.style.setProperty("--deck",Math.round(deck)+"px");
+    return Boolean(aim?.lock);
   }
-  function advance(dt){if(survey===null)sim.tick(dt);}
+  function advance(dt){if(survey===null&&sim.flying)sim.tick(dt);}
   function frame(now){
     if(!running)return;
     raf=requestAnimationFrame(frame);
@@ -251,28 +285,33 @@ export const boot=(async ()=>{
     if(document.hidden)return;
     const dt=clamp(elapsed,.001,.10),count=Math.max(1,Math.ceil(dt/(1/60)));
     for(let i=0;i<count;i++)advance(dt/count);
-    audio.tick(sim);
-    scene.updateQuality(elapsed);
-    draw();stats.lastFrame=elapsed;
+    if(sim.flying)scene.updateQuality(elapsed);
+    const missileLocked=draw();
+    audio.tick(sim,survey===null,missileLocked);
+    stats.lastFrame=elapsed;
   }
   ui["light-request"].addEventListener("click",()=>{if(!survey)sim.requestLight();});
   bindControls(ui.stage,ui,sim,()=>survey!==null||Boolean(sim.flightEmergency));
+  window.addEventListener("keydown",unlockAudio);
   new ResizeObserver(resize).observe(ui.stage);
   ui.world.addEventListener("webglcontextlost",event=>{
     event.preventDefault();running=false;cancelAnimationFrame(raf);
-    ui.intro.hidden=false;ui.loading.hidden=false;ui.start.hidden=true;
+    audio.pause();
+    showLoadError("图形设备连接中断，请刷新后重试");
     ui["city-survey"].hidden=true;
     ui["light-flash"].hidden=true;
     ui["giant-practice"].disabled=ui["base-sortie"].disabled=true;
-    write("load-label","图形设备连接中断，请刷新后重试");
   });
-  resize();draw();progress(100);ui.loading.hidden=true;ui.start.hidden=false;
+  resize();
+  if(!sim.flying)scene.render(sim);
+  draw();progress(100);ui.loading.hidden=true;
+  ui.start.disabled=ui["start-practice"].disabled=false;
   ui["giant-practice"].disabled=ui["base-sortie"].disabled=false;
-  session={sim,scene,cockpit,audio,stats,draw,advance,pause(){running=false;cancelAnimationFrame(raf);},resume(){if(!running){running=true;last=0;raf=requestAnimationFrame(frame);}}};
+  session={sim,scene,cockpit,audio,stats,draw,advance,pause(){running=false;cancelAnimationFrame(raf);audio.pause();},resume(){if(!running){running=true;last=0;raf=requestAnimationFrame(frame);}}};
+  startAudio();
   raf=requestAnimationFrame(frame);
   return session;
 })().catch(error=>{
   console.error(error);
-  write("load-label","场景初始化失败，请使用支持 WebGL 2 的浏览器");
-  ui["load-fill"].style.width="0";
+  showLoadError("场景初始化失败，请使用支持 WebGL 2 的浏览器");
 });

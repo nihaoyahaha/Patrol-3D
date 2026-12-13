@@ -1,6 +1,6 @@
 import {TOKYO,tokyoBuildingHits} from "./tokyo-layout.js";
 
-export function createTokyoDamage(){
+export function createTokyoDamage(onCollapse=()=>{}){
   const buildings=new Map(),events=[];
   let revision=0,generation=0;
   function hitBuilding(building,point,power,time,burst=true,fallSide=0){
@@ -19,6 +19,7 @@ export function createTokyoDamage(){
       if(events.length>48)events.shift();
     }
     revision++;
+    if(status==="collapsed")onCollapse(state);
     return state;
   }
   function igniteAtomic(building,point,power,time,burst,fallSide=0){

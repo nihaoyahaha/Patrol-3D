@@ -75,15 +75,16 @@ export const flightConfig = {
   }
 };
 
-export const flightGunKey = "Space";
-export const flightKeyCodes = new Set(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","ShiftLeft","ShiftRight"]);
+export const flightBoostKey = "Space";
+export const flightGunKey = "KeyA";
+export const flightMissileKey = "KeyS";
+export const flightKeyCodes = new Set(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown",flightBoostKey]);
 
 export function readFlightKeys(keys) {
   const left=keys.has("ArrowLeft"),right=keys.has("ArrowRight"),up=keys.has("ArrowUp"),down=keys.has("ArrowDown");
   return {
     steering: left||right||up||down,
     lateral: Number(right)-Number(left),
-    vertical: Number(up)-Number(down),
-    boost: keys.has("ShiftLeft")||keys.has("ShiftRight")
+    vertical: Number(up)-Number(down)
   };
 }

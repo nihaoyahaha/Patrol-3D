@@ -5,6 +5,7 @@ import {transformPart} from "./models.js";
 import {BEAM_END,BEAM_WIND} from "./giant.js";
 import {firstContact,STRIKES,strikeOf} from "./giant-combat.js";
 import {addActorRim} from "./tokyo-night-look.js";
+import {GIANT_FALL_END} from "./defeat.js";
 
 function buildProceduralGiant(){
   const rig=new THREE.Group();
@@ -165,8 +166,8 @@ export function createLightGiant(scene,custom){
     const recoil=1-smooth(0,.28,time-g.hit);
     const landing=smooth(0,.075,time-g.landing)*(1-smooth(.08,.30,time-g.landing));
     const airborne=g.air?smooth(0,.13,time-g.jumpAt):1-smooth(0,.14,time-g.landing);
-    const fall=down?smooth(.34,1.46,time-g.fall):0;
-    const knees=down?smooth(.06,.54,time-g.fall)*(1-smooth(.70,1.46,time-g.fall)):0;
+    const fall=down?smooth(.34,GIANT_FALL_END,time-g.fall):0;
+    const knees=down?smooth(.06,.54,time-g.fall)*(1-smooth(.70,GIANT_FALL_END,time-g.fall)):0;
     rig.rotation.set(.24*punch-.59*flyingKick+.14*wind+.16*knees,twist*.29+walk*.045,
       recoil*.066-lateral*.068+.24*flyingKick-1.48*fall);
     rig.position.set(walk*1.7-sideHit*wind*3,

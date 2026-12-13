@@ -539,12 +539,18 @@ export function createEffects(scene){
     const eye=view.eye;
     const f=sim.flight,b=sim.jetAxes();
     sim.trails.forEach((points,i)=>ribbon.wingTrail(points,sim.wingTips[i],view,t,pixels));
-    if(jetVisible&&f.boost>.065)for(const side of [-1,1]){
+    const afterburner=sim.afterburnerActive;
+    if(jetVisible&&sim.flying&&sim.flightEmergency?.kind!=="crash")for(const side of [-1,1]){
       const base=add(f.p,local([side*1.56,-.08,-7.32],b));
-      const tip=add(base,mul(b.forward,-1.3-(4.8+2.5*Math.sin(t*77+side))*f.boost));
-      ribbon.segment(base,tip,.57+f.boost*.20,.02,"#ff632e",.84,eye,5.1,0);
-      ribbon.segment(base,blend(base,tip,.76),.38,.016,"#ffe6a4",.99,eye,4.7,0);
-      light.emit(base,1.43,"#ff8a38",.81,3.52);
+      const flicker=(.35+1.2*f.boost)*Math.sin(t*77+side);
+      const length=2.5+4.8*f.boost+flicker+(afterburner?5:0);
+      const tip=add(base,mul(b.forward,-length));
+      ribbon.segment(base,tip,.57+f.boost*.20,.02,afterburner?"#287bff":"#ff632e",.84,eye,5.1,0);
+      ribbon.segment(base,blend(base,tip,.76),.38,.016,afterburner?"#a4e8ff":"#ffe6a4",.99,eye,4.7,0);
+      light.emit(base,1.43,afterburner?"#51b5ff":"#ff8a38",.81,3.52);
+      if(afterburner)for(const fraction of [.28,.48,.67]){
+        light.emit(blend(base,tip,fraction),.67*(1-fraction),"#86ddff",.87-fraction*.65,4.1);
+      }
     }
     for(const mark of sim.wake){
       const k=clamp((t-mark.t)/2.1,0,1);

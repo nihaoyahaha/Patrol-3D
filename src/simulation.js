@@ -1,7 +1,7 @@
 import {firstContact,giantCombat,strikeOf} from "./giant-combat.js";
 import {airBreathAngles,footAnchor,poseImportedTitan,importedGuidance} from "./kaiju-profile.js";
 import {add,sub,mul,dot,cross,unit,blend,mix,clamp,smooth,mod,angle,TAU,PI,axes,bone,local} from './math.js';
-import {flightConfig,flightGunKey,readFlightKeys} from './flight-config.js';
+import {flightBoostKey,flightConfig,flightGunKey,readFlightKeys} from './flight-config.js';
 import {missileNozzle} from './blueprints.js';
 import {clipAirframe,clipChaseEye} from './airframe-collision.js';
 import {AIRBASE} from './airbase-layout.js';
@@ -15,7 +15,7 @@ import {planCityRaid,raidBuildings,raidDistrictViable} from './tokyo-raid.js';
 import {awakening,awakeningStand,lightSortie} from './transformation.js';
 import {createGiant,GIANT_HP,GIANT_CD,BEAM_WIND,BEAM_END,GROUND_DUEL_GAP,giantFloor,giantHoldGuard,groundKickPoint} from './giant.js';
 import {ZEPERION_RECOVERY,ZEPERION_STRIDE,zeperionOrigin} from "./zeperion.js";
-import {GIANT_DEFEAT_HOLD,GIANT_VICTORY,TITAN_DEFEAT,sampleGiantFall} from "./defeat.js";
+import {GIANT_DEFEAT_HOLD,GIANT_FALL_END,GIANT_VICTORY,TITAN_DEFEAT,sampleGiantFall} from "./defeat.js";
 import {tigaConfig} from "./tiga-config.js";
 import {BREATH_LOCK,titanCue} from "./titan-cues.js";
 import {groundTailAttack,rushAttack,rushBrakeAt,rushCarryTime,rushContact,rushEnd,rushLock,rushMotion,tailContact,
@@ -54,7 +54,11 @@ function approachAngle(current,target,rate,speed,dt){
 // The flight and terrain model uses north as +Z. The Three.js adapters mirror Z.
 export function createSimulation(coastGround,soundEvent=()=>{},coastRoof=()=>-Infinity,giantSteps=null,tokyoSortie=false){
  let giantPractice=false;
- const raidSites=new Map(),cityDamage=createTokyoDamage(),traffic=createTokyoTraffic(cityDamage.buildings);
+ const raidSites=new Map(),cityDamage=createTokyoDamage(({building,point})=>{
+   if(building.kind&&building.kind!=="tower")return;
+   const listener=giant.phase==="flight"?flight.p:giant.p;
+   soundEvent("buildingCollapse",Math.hypot(...sub(listener,point)));
+ }),traffic=createTokyoTraffic(cityDamage.buildings);
  const cityActive=()=>tokyoSortie||giantPractice;
  const base=tokyoSortie?TCP_AIRBASE:AIRBASE,runwayAxes=axes(base.yaw,0),wheelY=base.height+2.48;
  const atRunway=(side,along)=>add([base.x,wheelY,base.z],local([side,0,along],runwayAxes));
@@ -74,7 +78,8 @@ export function createSimulation(coastGround,soundEvent=()=>{},coastRoof=()=>-In
  let rollInput=0,nextRollAt=0;
  let failed=false,hitPause=0,giantFall=null,lastBuildingCrash=-Infinity,flightEmergency=null,sortieLight=null;
  let reentryUntil=-Infinity;
- const groundForm=createGiant(giantGround,giantObstacles,giantSteps,knockbackBuildings),giant=groundForm.hero;
+ const groundForm=createGiant(giantGround,giantObstacles,giantSteps,knockbackBuildings,()=>soundEvent("giantBodyFall"));
+ const giant=groundForm.hero;
  const giantCamera=createGiantCamera({ground,surfaceAt,
    obstructions:(eye,subject)=>tokyoBuildingHits(eye,subject,2,cityDamage.buildings,time).length});
  function resetButtons(){
@@ -93,6 +98,7 @@ const inBattle=()=>mission.phase==="combat";
 const contactActive=()=>cityActive()||mission.phase==="arrival"||inBattle();
 const titanVisible=()=>contactActive()&&(titan.dead<0||time-titan.dead<TITAN_DEFEAT.vanish);
 const canLaunchMissile=()=>flying&&giant.phase==="flight"&&!flightEmergency&&!won&&titan.dead<0;
+const afterburnerActive=()=>canLaunchMissile()&&(input.keys.has(flightBoostKey)||input.left||input.boosts.size>0);
 const missileCooldownLeft=()=>clamp(airShotAt+flightConfig.missileCooldown-time,0,flightConfig.missileCooldown);
 const armed=()=>inBattle()&&canLaunchMissile();
 const airDamageable=()=>canLaunchMissile()&&(inBattle()||mission.phase==="transit"||mission.phase==="arrival");
@@ -381,11 +387,16 @@ function takeoffTick(dt,controls){
   const f=flight, old=f.p, previousAxes=jetAxes();
   const cfg=flightConfig.takeoff;
   const touch=input.pointer!==null;
-  const throttle=controls.boost||input.left||input.boosts.size>0;
+  const throttle=afterburnerActive();
   const lateral=controls.steering?controls.lateral:touch?touchAxis(input.x,.055):0;
   const manualLift=controls.vertical*(flightConfig.invertPitch?-1:1)>0||touch&&input.y<-.30;
   f.boost=mix(f.boost,throttle?1:.25,response(3.2,dt));
   f.speed=Math.min(164,f.speed+(23+f.boost*24)*dt);
+  const liftSpeed=manualLift?65:84;
+  if(mission.lift===null&&f.speed>=liftSpeed){
+    if(soundEvent("aircraftTakeoff")===false)f.speed=liftSpeed;
+    else mission.lift=time;
+  }
   const age=mission.lift===null?0:time-mission.lift;
   const steering=smooth(.07,cfg.controlAfter,age);
   f.turn=mix(f.turn,lateral*cfg.steerSpeed*steering,response(15,dt));
@@ -397,10 +408,6 @@ function takeoffTick(dt,controls){
     f.p=atRunway(mission.side,mission.along);
     f.wheelSpin+=f.speed*dt/.37;
     f.warn="";
-    if(f.speed>=(manualLift?65:84)){
-      mission.lift=time;
-      soundEvent("liftoff");
-    }
   }else{
     f.pitch=approachAngle(f.pitch,manualLift?.47:.30,9,2.1,dt);
     const forward=axes(f.yaw,f.pitch,f.bank).forward;
@@ -423,12 +430,12 @@ function flightTick(dt){
   const controls=readFlightKeys(input.keys);
   if(!flying)return {old:f.p,previousAxes,currentAxes:previousAxes};
   if(mission.phase==="takeoff")return takeoffTick(dt,controls);
-  const {steering,lateral,vertical,boost}=controls;
+  const {steering,lateral,vertical}=controls;
   const inControl=flying&&titan.dead<0;
   const keyboard=inControl&&steering;
   const touch=inControl&&!keyboard&&input.pointer!==null;
   const piloting=keyboard||touch;
-  const throttle=inControl&&(boost||input.left||input.boosts.size>0);
+  const throttle=afterburnerActive();
   f.boost=mix(f.boost,throttle?1:0,response(throttle?cfg.boost.engage:cfg.boost.release,dt));
   f.speed=mix(f.speed,164+f.boost*119,response(throttle?cfg.boost.accelerate:cfg.boost.coast,dt));
   if(piloting)lastSteer=time;
@@ -768,18 +775,20 @@ function downwardContact(from,to){
   const shell=city?tokyoBuildingHits(from,to,0,cityDamage.buildings,time,true)[0]:null;
   return shell&&(!surface||shell.t<=surface.t)?shell:surface;
 }
-function destroyCar({car,pose},sound){
+function destroyCar({car,pose}){
   const wreck=traffic.destroy(car,pose,time);
   if(!wreck)return;
   const p=add(pose.p,[0,.85,0]);
   cityFlash(p,0xff8a47,9200);
   spawnBits(p,16,23,["#ffe2a8","#ffac68","#b57d65"],.67);
-  if(sound)soundEvent("vehicleBlast");
+  const observer=giant.phase==="flight"?flight.p:giant.p;
+  const distance=Math.hypot(...sub(observer,p));
+  if(distance<1500)soundEvent("vehicleBlast",1-smooth(85,1500,distance));
 }
 function collapseTrafficOnSpan(span){
   for(const {car,pose} of traffic.onSpan(span,time)){
     const [x,,z]=pose.p;
-    destroyCar({car,pose:{...pose,p:[x,TOKYO.grade+span.ruin*.65,z],slope:0}},false);
+    destroyCar({car,pose:{...pose,p:[x,TOKYO.grade+span.ruin*.65,z],slope:0}});
   }
 }
 function gunTick(dt){
@@ -796,8 +805,11 @@ function gunTick(dt){
       const p=car?.point??(hitTitan?blend(shot.p,end,titanHit):surface.point);
       const kind=car?"vehicle":hitTitan?"titan":surface.water?"water":surface.structure?"structure":"ground";
       gunHits.push({p,kind,t:time,top:shot.top,seed:Math.random()*TAU});
-      if(car)destroyCar(car,true);
-      else if(hitTitan)hurtTitan(.75,p);
+      if(car)destroyCar(car);
+      else if(hitTitan){
+        if(titan.dead<0)soundEvent("gunTitanHit");
+        hurtTitan(.75,p);
+      }
       else if(surface.building)cityDamage.hitBuilding(surface.building,p,3.4,time,false);
       gunShots.splice(i,1);
     }else shot.p=end;
@@ -822,7 +834,6 @@ function ordnanceTick(dt){
       if(!m.lit){
         m.lit=true;trailStart=m.release;
         m.axis=axes(Math.atan2(m.depart[0],m.depart[2]),Math.asin(clamp(m.depart[1],-1,1)));
-        soundEvent("launch");
       }
       if(m.tracks){
         const step=poweredDistance-rocketDistance(Math.max(0,flightAge-dt),m.initialSpeed);
@@ -836,20 +847,22 @@ function ordnanceTick(dt){
     const move=sub(q,m.p),dir=unit(move);
     const collision=movingTitanImpact(m.p,q),surface=missileContact(m.p,q);
     const car=cityActive()?traffic.hit(m.p,q,time,dt,Math.min(collision??1,surface?.t??1)):null;
-    if(car){
-      destroyCar(car,true);
-      for(const nearby of traffic.within(car.point,time,11))destroyCar(nearby,false);
-      impacts++;missiles.splice(i,1);continue;
-    }
-    if(collision!==null&&(!surface||collision<surface.t)){
-      hurtTitan(10,blend(m.p,q,collision),{missile:true});
-      impacts++;missiles.splice(i,1);continue;
-    }
-    if(surface){
-      if(cityActive()&&!surface.water){
-        for(const nearby of traffic.within(surface.point,time,11))destroyCar(nearby,false);
+    if(car||collision!==null||surface){
+      if(car){
+        destroyCar(car);
+        for(const nearby of traffic.within(car.point,time,11))destroyCar(nearby);
+        impacts++;
+      }else if(collision!==null&&(!surface||collision<surface.t)){
+        hurtTitan(10,blend(m.p,q,collision),{missile:true});
+        impacts++;
+      }else{
+        if(cityActive()&&!surface.water){
+          for(const nearby of traffic.within(surface.point,time,11))destroyCar(nearby);
+        }
+        impact(surface,dir);
       }
-      impact(surface,dir);missiles.splice(i,1);continue;
+      soundEvent("missileImpact");
+      missiles.splice(i,1);continue;
     }
     if(m.lit){
       const motorDirection=unit(sub(q,trailStart));
@@ -894,10 +907,15 @@ function resetTitanGait(){
     return {p,yaw:t.yaw,pitch:0,start:p.slice(),startYaw:t.yaw,goal:p.slice(),goalYaw:t.yaw};
   });
 }
-function titanFootfall(p){
+function titanFootfall(p,step=false){
   const observer=giant.phase==="flight"?flight.p:giant.p;
-  if(Math.hypot(p[0]-observer[0],p[2]-observer[2])>3400)return;
+  const distance=Math.hypot(p[0]-observer[0],p[2]-observer[2]);
+  if(distance>3400)return;
   const height=ground(p[0],p[2]), wet=height<-.1;
+  if(step){
+    const audibleDistance=Math.hypot(distance,(observer[1]-p[1])*.5);
+    if(audibleDistance<2200)soundEvent(wet?"titanWaterStep":"titanLandStep",1-smooth(120,2200,audibleDistance));
+  }
   const top=[p[0],Math.max(.52,height+.6),p[2]];
   if(wet){
     spawnBits(top,16,46,["#fff2d8","#dfebe0","#a9cbc5","#e9e8d0"],.78);
@@ -954,7 +972,7 @@ function advanceTitanGait(dt,travel,speed){
   foot.pitch=-Math.sin(TAU*phase)*swing*.21;
   t.stride=(t.swingFoot+phase)*PI;
   if(phase===1){
-    titanFootfall(foot.p);
+    titanFootfall(foot.p,true);
     t.swingFoot=1-t.swingFoot;t.stepPhase=0;
   }else t.stepPhase=phase;
 }
@@ -1582,7 +1600,7 @@ function tickTitanDetonation(motion,previousOrbs){
     const floor=giantFloor(giantGround(x,z));
     giant.p=[x,mix(giantStanding.startY,floor,smooth(TITAN_DEFEAT.vanish,GIANT_VICTORY.landedAt,age)),z];
     if(age>=GIANT_VICTORY.landedAt){
-      Object.assign(giant,{air:false,vy:0,vel:[0,0,0],travel:[0,0,0],speed:0,
+      Object.assign(giant,{air:false,knockedBack:false,vy:0,vel:[0,0,0],travel:[0,0,0],speed:0,
         swing:null,moveStep:null,forwardRoll:null,throwing:null,reaction:null});
       giantStanding.settled=true;
     }
@@ -1648,7 +1666,7 @@ function struck(damage,bodyContact=false){
   flight.hp=Math.max(0,flight.hp-damage);
   giantCamera.impact(.83);
   spawnBits(add(flight.p,mul(jetAxes().forward,8)),22,55,["#f5c198","#ee745f","#eea481"],.73);
-  soundEvent("warning");
+  soundEvent("aircraftDamageWarning");
   if(flight.hp===0){
     endAttackPhase();
     flightEmergency={kind:"crash",at:time,origin:flight.p.slice(),yaw:flight.yaw,pitch:flight.pitch,
@@ -1713,11 +1731,10 @@ function awakeningTick(){
 function beginGiantRetreat(){
   sortieLight.fallY=giant.p[1];
   Object.assign(giant,{phase:"down",fall:time,reaction:null,swing:null,moveStep:null,forwardRoll:null,throwing:null,
-    beam:null,clash:null,beamImpact:null,beamEnded:true,beamFinishAt:-Infinity,air:false});
+    beam:null,clash:null,beamImpact:null,beamEnded:true,beamFinishAt:-Infinity,air:false,knockedBack:false});
   energyOrbs.length=0;
   giantFall=prepareGiantFall();
   endAttackPhase();
-  soundEvent("timer");
 }
 function restoreAircraft(){
   const [dx,,dz]=sub(giant.p,titan.base);
@@ -1771,6 +1788,7 @@ function crashTick(dt){
     if(contact){
       f.p=add(contact.point,[0,1.7,0]);f.speed=0;crash.impactAt=time;
       impact(contact,unit(sub(next,crash.origin)));
+      soundEvent(contact.water?"aircraftCrashWater":"aircraftCrashGround");
       heatRings.push({p:contact.point,t:time,r:31,hot:!contact.water,big:!contact.water});
       spawnBits(f.p,44,96,contact.water?["#ecfdff","#ccefff"]:["#fff1b8","#ff9b57","#a9584d"],1.3);
       giantCamera.impact(.86);
@@ -1795,7 +1813,7 @@ function crashTick(dt){
 const giantGuarding=()=>groundCombat()&&groundForm.isGuarding(input);
 const canStrikeOnFoot=()=>groundCombat()&&!giant.reaction&&!giant.forwardRoll&&!giant.throwing&&!giantGuarding();
 function giantForwardTap(stamp){
-  if(groundCombat()&&!giantGuarding()&&groundForm.tapForward(time,stamp))soundEvent("sweep");
+  if(groundCombat()&&!giantGuarding()&&groundForm.tapForward(time,stamp))soundEvent("giantForwardRoll");
 }
 function giantPunch(){
   if(giant.clash&&groundCombat()){
@@ -1861,7 +1879,7 @@ function energyOrbsTick(dt){
       cityImpact(impact,0x82d9ff,36000,24);
       spawnBits(impact,30,96,["#fff9dd","#a6ecff","#67aafa"],.76);
       heatRings.push({p:impact,t:time,r:26,hot:false});giantCamera.impact(.40);
-      soundEvent("impact");energyOrbs.splice(i,1);continue;
+      soundEvent("energyImpact");energyOrbs.splice(i,1);continue;
     }
     b.p=next;b.to=add(next,mul(b.dir,-Math.min(41,speed*age)));
   }
@@ -1889,7 +1907,6 @@ function giantHit(amount,source,contact=null,toss=false,impulse=null){
     else{
       giantFall=prepareGiantFall();
       titan.attack=null;titan.releasing=null;breathBeam=null;resetButtons();
-      soundEvent("timer");
     }
   }else soundEvent("warning");
   return true;
@@ -1905,6 +1922,10 @@ function giantMelee(){
       else giantPunch();
     }
     return;
+  }
+  if(!swing.whooshPlayed&&age>=move.windupEnd){
+    swing.whooshPlayed=true;
+    soundEvent(swing.kick||swing.groundKick?"giantKickWhoosh":"giantPunchWhoosh");
   }
   const contact=move.contacts[swing.contactIndex];
   if(!contact||age<contact.at)return;
@@ -1937,6 +1958,7 @@ function giantMelee(){
   }
   if(d>19)return;
   swing.hit=true;
+  if(!swing.kick&&!swing.groundKick)soundEvent("giantPunchHit",giant.punchHits++);
   const spot=add(near.p,mul(unit(sub(contactPoint,near.p)),near.r*.8));
   const offset=sub(giant.p,titan.base);
   const frontal=Math.abs(angle(Math.atan2(offset[0],offset[2])-titan.yaw))<titanGuard.frontAngle;
@@ -1954,7 +1976,7 @@ function giantMelee(){
   knockTitan(contact.damage,spot,swing.kick?235:94);
   if(swing.kick)strikeCity(spot,spot,67,35);
   giantCamera.impact(swing.kick?1.08:final?.63:.34);hitPause=final?giantCombat.hitStop.final:giantCombat.hitStop.intermediate;
-  soundEvent("meleeHit");
+  soundEvent(swing.kick?"giantFlyingKickHit":swing.groundKick?"giantGroundKickHit":"meleeHit");
 }
 function knockTitan(damage,spot,force){
   const t=titan;
@@ -2067,7 +2089,8 @@ function startTitanAttack(spec,side,onFoot){
   if(spec.kind==="tail"&&onFoot)Object.assign(t.attack,{turnFrom:t.yaw,stepMarks:0});
   if(spec.kind==="dorsal")t.dorsalReady=time+dorsalCooldown;
   if(onFoot)beginTitanAttack(t.tactics,spec.kind,time);
-  soundEvent(spec.kind==="breath"?"charge":spec.kind==="dorsal"?"dorsalCharge":spec.kind==="rush"?"rushBrace":"windup");
+  if(spec.kind==="rush")soundEvent("rushBrace");
+  if(spec.kind==="tail")soundEvent("windup");
 }
 function giantBreathTarget(){
   return add(giant.p,[0,69,0]);
@@ -2175,7 +2198,7 @@ function attackTick(dt){
   if(phase<0)return;
   if(!a.fired){
     a.fired=true;
-    soundEvent(a.spec.kind==="breath"?(a.ground?"groundBreath":"breath"):"sweep");
+    soundEvent(a.spec.kind==="breath"?(a.ground?"groundBreath":"breath"):"tailSweep");
   }
   const damage=TITAN_DAMAGE[a.spec.kind];
   if(a.spec.kind==="breath"){
@@ -2335,7 +2358,7 @@ function rushStrike(attack,phase){
       groundForm.launchBack(time,forward,1.64);
       spawnBits(add(giant.p,[0,71,0]),28,122,["#ffe1ab","#f9a46c","#ff894d"],.66);
       titanFootfall(t.feet[t.swingFoot].p);
-      giantCamera.impact(1.12);soundEvent("rushImpact");
+      giantCamera.impact(1.12);
     }
   }
   if(phase>rushBrakeAt(attack)&&!attack.braked){
@@ -2456,14 +2479,13 @@ function nextBreathSide(){
   titan.breathSide=-(titan.breathSide||-1);
   return titan.breathSide;
 }
-function startCityRaidAttack(building,distance,underway=false){
+function startCityRaidAttack(building,underway=false){
   const t=titan,from=t.rig.mouth,spec=breathAttack;
   const spot=breathTargetPoint(building,.74);
   const start=underway?time-spec.wind:time;
   const sweepSide=nextBreathSide(),yaw=Math.atan2(spot[0]-from[0],spot[2]-from[2]);
   const dir=axes(yaw+breathSweepOffset(0,sweepSide,RAID_BREATH_ARC),breathPitch(from,spot)).forward;
   t.attack={spec,start,dir,side:1,raid:building,spot,sweepSide,roared:underway};
-  if(distance<1560&&!underway)soundEvent("charge");
 }
 function igniteAlongBeam(contact,sweep){
   const {building,point,t:depth}=contact;
@@ -2510,7 +2532,7 @@ function showAtomicExplosion(fall){
   if(distance<1050)giantCamera.impact(mix(.46,.15,smooth(160,1050,distance)));
   if(distance<1860&&time>=nextAtomicSound){
     nextAtomicSound=time+.16;
-    soundEvent("vehicleBlast");
+    soundEvent("atomicBlast");
   }
 }
 function atomicCollapseTick(){
@@ -2667,7 +2689,6 @@ function streetSweepTick(dt,distance,canStart){
       const spec={...breathAttack,wind:streetSweep.wind,strike:streetSweep.strike,range:streetSweep.range};
       t.attack={spec,start:time,dir,path,spot:add(t.rig.mouth,mul(dir,streetSweep.range)),raid:streetSweep.east,streetSweep:true};
       sweep.stage="charging";
-      soundEvent("charge");
     }else return false;
   }
   const attack=t.attack,phase=phaseOf(attack);
@@ -2717,7 +2738,7 @@ function cityRaidTick(dt,canStart=true){
       t.attack.raid=true;mission.raidDorsal=true;
     }else{
       const building=chooseCityRaid();
-      if(building)startCityRaidAttack(building,distance);
+      if(building)startCityRaidAttack(building);
       else mission.raidNext=time+.64;
     }
   }
@@ -2815,14 +2836,17 @@ function titanTick(dt,motion){
         const cue=profile.cues[giant.defeatStage++];
         giantFootfall(false,defeatPoint(cue.point));
         giantCamera.impact(cue.kind==="knee"?.22:.37);
-        soundEvent(cue.kind==="knee"?"stomp":"contact");
+        soundEvent(cue.kind==="knee"?"giantDefeatKnee":"giantBodyFall");
       }
+    }else if(!giantSteps&&age>=GIANT_FALL_END&&!giant.defeatStage){
+      giant.defeatStage++;
+      soundEvent("giantBodyFall");
     }
     const duration=profile?.duration??(sortieLight?1.52:0);
     if(age>=duration+GIANT_DEFEAT_HOLD&&!flightEmergency&&!failed){
       if(sortieLight){
         flightEmergency={kind:"return",at:time,revealed:false};
-        soundEvent("liftoff");
+        soundEvent("returnToAircraft");
       }else{failed=true;soundEvent("failure");}
     }
     poseTitan();
@@ -2837,7 +2861,9 @@ function titanTick(dt,motion){
       }
       if(movement)giantFootfall(movement==="land");
       if((giant.hp<GIANT_HP*.30||giantTimeCritical())&&time>=giant.timerAt){
-        giant.timerAt=time+.55;soundEvent("timer");
+        const remaining=giantTimeLeft();
+        giant.timerAt=time+(remaining!==null&&remaining<4?.34:.55);
+        soundEvent("timer");
       }
     }
     const player=onFoot?giant.p:flight.p;
@@ -2876,6 +2902,7 @@ function elapsedText(seconds){
   return pad(Math.floor(s/60),2)+":"+pad(s%60,2);
 }
 function resetEncounter(fromBase=false,practice=false){
+  soundEvent("roundReset");
   const t=titan;
   giantPractice=practice;
   groundForm.reset();failed=false;hitPause=0;giantFall=flightEmergency=sortieLight=null;
@@ -2937,7 +2964,7 @@ function resetEncounter(fromBase=false,practice=false){
       poseTitan();
       const building=chooseCityRaid();
       if(building){
-        startCityRaidAttack(building,targetDistance(),true);
+        startCityRaidAttack(building,true);
         poseTitan();
       }
     }
@@ -3011,6 +3038,7 @@ function sweepPoint(a,k){
    get missionPhase(){return mission.phase},get combat(){return inBattle()},get armed(){return armed()},
    get canLaunchMissile(){return canLaunchMissile()},get missileCooldownLeft(){return missileCooldownLeft()},
    get canFireGun(){return canFireGun()},get gunFiring(){return gunFiring()},get lastGunAt(){return lastGunAt},
+   get afterburnerActive(){return afterburnerActive()},
    get airProvoked(){return mission.airProvoked},
    get streetSweep(){return mission.streetSweep},atomicBursts,
    get titanVisible(){return titanVisible()},get enRoute(){return flying&&!inBattle()},
