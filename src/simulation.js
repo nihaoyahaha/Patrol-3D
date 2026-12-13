@@ -14,7 +14,7 @@ import {TITAN_BREATH_DURATION,RAID_BREATH_ARC,CITY_BREATH_PITCH,breathSweepOffse
 import {planCityRaid,raidBuildings,raidDistrictViable} from './tokyo-raid.js';
 import {awakening,awakeningStand,lightSortie} from './transformation.js';
 import {createGiant,GIANT_HP,GIANT_CD,BEAM_WIND,BEAM_END,GROUND_DUEL_GAP,giantFloor,giantHoldGuard,groundKickPoint} from './giant.js';
-import {ZEPERION_RECOVERY,ZEPERION_STRIDE,zeperionOrigin} from "./zeperion.js";
+import {ZEPERION_STRIDE,zeperionOrigin} from "./zeperion.js";
 import {GIANT_DEFEAT_HOLD,GIANT_FALL_END,GIANT_VICTORY,TITAN_DEFEAT,sampleGiantFall} from "./defeat.js";
 import {tigaConfig} from "./tiga-config.js";
 import {BREATH_LOCK,titanCue} from "./titan-cues.js";
@@ -37,7 +37,6 @@ const TITAN_DAMAGE={
   tail:{flight:13,giant:10},
   rush:{giant:12},
   breath:{flight:17,giant:14},
-  dorsal:{flight:18,giant:15},
   body:7
 };
 const battleSpawn=[220,255,-345],arrivalRange=610,arrivalLength=1.62,submergedDepth=184;
@@ -97,12 +96,13 @@ let throwReady=0,beamCityHits=null,nextBeamStrike=0,nextCityContact=0;
 const inBattle=()=>mission.phase==="combat";
 const contactActive=()=>cityActive()||mission.phase==="arrival"||inBattle();
 const titanVisible=()=>contactActive()&&(titan.dead<0||time-titan.dead<TITAN_DEFEAT.vanish);
-const canLaunchMissile=()=>flying&&giant.phase==="flight"&&!flightEmergency&&!won&&titan.dead<0;
+const aircraftActive=()=>flying&&giant.phase==="flight"&&!flightEmergency&&!won&&titan.dead<0;
+const canLaunchMissile=()=>aircraftActive()&&!dorsalFiring();
 const afterburnerActive=()=>canLaunchMissile()&&(input.keys.has(flightBoostKey)||input.left||input.boosts.size>0);
 const missileCooldownLeft=()=>clamp(airShotAt+flightConfig.missileCooldown-time,0,flightConfig.missileCooldown);
-const armed=()=>inBattle()&&canLaunchMissile();
+const armed=()=>inBattle()&&aircraftActive();
 const airDamageable=()=>canLaunchMissile()&&(inBattle()||mission.phase==="transit"||mission.phase==="arrival");
-const canTransform=()=>armed()&&!sortieLight&&flight.hp>0&&flight.hp<AIRFRAME_HP*lightSortie.healthThreshold;
+const canTransform=()=>armed()&&!dorsalFiring()&&!sortieLight&&flight.hp>0&&flight.hp<=AIRFRAME_HP*lightSortie.healthThreshold;
 const giantTimeLeft=()=>giant.phase==="giant"&&sortieLight?.expiresAt!=null&&titan.dead<0?
   clamp(sortieLight.expiresAt-time,0,lightSortie.seconds):null;
 const giantTimeCritical=()=>{const left=giantTimeLeft();return left!==null&&left<=lightSortie.warning;};
@@ -232,7 +232,6 @@ function dorsalCameraScene(){
   const attack=titan.attack,rig=titan.rig;
   if(!flying||flightEmergency||titan.dead>=0||attack?.spec.kind!=="dorsal"||!rig.finTips||
     giant.phase==="down")return null;
-  if(giant.phase==="giant"&&(!giant.beamEnded||time-giant.beamFinishAt<ZEPERION_RECOVERY))return null;
   const phase=phaseOf(attack);
   if(phase < -dorsalCameraLead||phase>=attack.spec.strike)return null;
   const low=rig.finTips[0],high=rig.finTips.at(-1);
@@ -341,7 +340,7 @@ function updateCamera(dt,flightStart,giantStart){
   camera={eye,forward,right,up:cross(forward,right),lens};
 }
 function cycle(){
-  if(!flying||flightEmergency||titan.dead>=0||giant.phase!=="flight")return;
+  if(!aircraftActive()||dorsalFiring())return;
   transition={t:0,from:mode,origin:camera,offset:sub(camera.eye,flight.p)};
   mode=(mode+1)%3;
   if(mode===0)overheadAltitude=flight.p[1];
@@ -595,8 +594,9 @@ function nearTitan(p,range){
   return Math.abs(p[0]-titan.base[0])<range&&Math.abs(p[2]-titan.base[2])<range&&
     Math.abs(p[1]-titan.base[1])<range;
 }
-function collideTitan({old,previousAxes,currentAxes},previousOrbs,orbs=titan.rig.bodyColliders){
-  if(!titanVisible())return;
+function collideTitan(motion,previousOrbs,orbs=titan.rig.bodyColliders){
+  if(!motion||!titanVisible())return;
+  const {old,previousAxes,currentAxes}=motion;
   const f=flight;
   const broadRange=314+f.speed*.1;
   if(!nearTitan(old,broadRange)&&!nearTitan(f.p,broadRange))return;
@@ -668,7 +668,7 @@ function assistCandidate(view,manualDir,manualPitch,core,retained){
 function updateMissileAssist(dt){
   const state=missileAssist,config=flightConfig.missileAssist;
   let target=null;
-  if(armed()&&titan.rig&&(!transition||transition.t>.82)){
+  if(armed()&&!dorsalFiring()&&titan.rig&&(!transition||transition.t>.82)){
     const view=flightView(),manualDir=unit(sub(manualMissileSight(view),view.eye));
     const manualPitch=Math.asin(clamp(manualDir[1],-1,1));
     if(state.core>=0)target=assistCandidate(view,manualDir,manualPitch,state.core,true);
@@ -807,8 +807,8 @@ function gunTick(dt){
       gunHits.push({p,kind,t:time,top:shot.top,seed:Math.random()*TAU});
       if(car)destroyCar(car);
       else if(hitTitan){
-        if(titan.dead<0)soundEvent("gunTitanHit");
-        hurtTitan(.75,p);
+        if(titan.dead<0&&!dorsalFiring())soundEvent("gunTitanHit");
+        hurtTitan(flightConfig.gunDamage,p);
       }
       else if(surface.building)cityDamage.hitBuilding(surface.building,p,3.4,time,false);
       gunShots.splice(i,1);
@@ -853,7 +853,7 @@ function ordnanceTick(dt){
         for(const nearby of traffic.within(car.point,time,11))destroyCar(nearby);
         impacts++;
       }else if(collision!==null&&(!surface||collision<surface.t)){
-        hurtTitan(10,blend(m.p,q,collision),{missile:true});
+        hurtTitan(flightConfig.missileDamage,blend(m.p,q,collision),{missile:true});
         impacts++;
       }else{
         if(cityActive()&&!surface.water){
@@ -1271,7 +1271,7 @@ const airTailAttack={kind:"tail",label:"巨尾横扫",wind:1.28,strike:.82,range
 const groundAttacks={tail:groundTailAttack,rush:rushAttack,breath:breathAttack,dorsal:dorsalAttack};
 const titan={
   base:[0,0,0],yaw:0,maxHp:TITAN_HP,hp:TITAN_HP,lag:TITAN_HP,flash:0,woundPoint:null,tactics:createTitanTactics(0),
-  stride:0,walk:0,next:0,attack:null,rig:null,started:0,dead:-1,detonation:null,hits:0
+  stride:0,walk:0,next:0,nextKickInterruptAt:-Infinity,attack:null,rig:null,started:0,dead:-1,detonation:null,hits:0
 };
 let playerHit=-10,protection=-10,breathBeam=null;
 const dorsalRays=[];
@@ -1286,6 +1286,12 @@ function setupTitan(){
   resetTitanGait();poseTitan();
 }
 function phaseOf(a){return a?time-a.start-a.spec.wind:-1;}
+function dorsalFiring(){
+  const attack=titan.attack;
+  if(attack?.spec.kind!=="dorsal")return false;
+  const phase=phaseOf(attack);
+  return phase>=0&&phase<attack.spec.strike;
+}
 function sweepAngle(side,k){
   return side*mix(-.93,1.58,smooth(0,1,k));
 }
@@ -1437,7 +1443,7 @@ function titanPose(t,time){
     finTips,dorsal:dorsalChargeAmount};
 }
 function canTargetTitan(){
-  return Boolean(titan.rig&&(armed()||tokyoSortie&&canLaunchMissile()));
+  return Boolean(titan.rig&&(armed()||tokyoSortie&&aircraftActive()));
 }
 function titanRayContact(from,dir,max){
   let nearest=max,index=-1;
@@ -1609,8 +1615,8 @@ function tickTitanDetonation(motion,previousOrbs){
   if(age>=resultAt&&!won){won=true;resetButtons();soundEvent("victory");}
 }
 function hurtTitan(amount,p,{missile=false,guarded=false}={}){
+  if(titan.dead>=0||dorsalFiring())return;
   if(!guarded&&time-(titan.lastWound??-Infinity)>.34)titan.lastWound=time;
-  if(titan.dead>=0)return;
   if(canLaunchMissile()){
     if(!inBattle()&&tokyoSortie)openCityEngagement();
     if(!mission.airProvoked){
@@ -1806,11 +1812,12 @@ function crashTick(dt){
   }
 }
 const giantGuarding=()=>groundCombat()&&groundForm.isGuarding(input);
-const canStrikeOnFoot=()=>groundCombat()&&!giant.reaction&&!giant.forwardRoll&&!giant.throwing&&!giantGuarding();
+const canStrikeOnFoot=()=>groundCombat()&&!dorsalFiring()&&!giant.reaction&&!giant.forwardRoll&&!giant.throwing&&!giantGuarding();
 function giantForwardTap(stamp){
-  if(groundCombat()&&!giantGuarding()&&groundForm.tapForward(time,stamp))soundEvent("giantForwardRoll");
+  if(groundCombat()&&!dorsalFiring()&&!giantGuarding()&&groundForm.tapForward(time,stamp))soundEvent("giantForwardRoll");
 }
 function giantPunch(){
+  if(dorsalFiring())return;
   if(giant.clash&&groundCombat()){
     if(time-giant.clashTap>=.067){giant.clashTap=time;giant.pressure=Math.min(1,giant.pressure+.23);soundEvent("clash");}
     return;
@@ -1884,6 +1891,7 @@ function showGiantShield(){
   giant.guardUntil=time+giantCombat.guard.duration;
 }
 function giantHit(amount,source,contact=null,toss=false,impulse=null){
+  if(dorsalFiring())return false;
   if(giantGuarding()){
     showGiantShield();
     if(time-giant.guardHit>.17){giant.guardHit=time;soundEvent("shield");giantCamera.impact(.29);}
@@ -1968,13 +1976,16 @@ function giantMelee(){
   }
   if(frontal)noticeTitanMelee(titan.tactics,time);
   const final=swing.contactIndex===move.contacts.length;
-  knockTitan(contact.damage,spot,swing.kick?235:94);
+  knockTitan(contact.damage,spot,swing.kick?235:94,move.interruptCooldown??0);
   if(swing.kick)strikeCity(spot,spot,67,35);
   giantCamera.impact(swing.kick?1.08:final?.63:.34);hitPause=final?giantCombat.hitStop.final:giantCombat.hitStop.intermediate;
   soundEvent(swing.kick?"giantFlyingKickHit":swing.groundKick?"giantGroundKickHit":"meleeHit");
 }
-function knockTitan(damage,spot,force){
+function knockTitan(damage,spot,requestedForce,interruptCooldown=0){
   const t=titan;
+  const heavyKick=interruptCooldown>0&&time>=t.nextKickInterruptAt;
+  if(heavyKick)t.nextKickInterruptAt=time+interruptCooldown;
+  const force=interruptCooldown&&!heavyKick?Math.min(requestedForce,94):requestedForce;
   hurtTitan(damage,spot);
   t.flash=time+.12;t.woundPoint=spot.slice();
   t.stagger=time+.28+force*.002;t.impactAt=time;t.impactForce=clamp(force/230,.25,1.3);
@@ -2014,7 +2025,7 @@ function finishGiantBeam(spot,wonClash=false){
   strikeCity(p,p,wonClash?140:99,wonClash?98:72);
   spawnBits(p,78,166,["#f7fdff","#92e6ff","#ffd078","#ff9b52"],1.24);
   heatRings.push({p,t:time,r:48,hot:true,big:true});
-  if(hit&&titan.dead<0)knockTitan(wonClash?37:8,p,wonClash?290:158);
+  if(hit&&titan.dead<0)knockTitan(wonClash?giantCombat.beam.clashWinDamage:giantCombat.beam.finalDamage,p,wonClash?290:158);
   giantCamera.impact(wonClash?1.20:.89);
   soundEvent("impact");
 }
@@ -2054,7 +2065,7 @@ function giantBeamTick(dt){
     giantCamera.impact(.36+giant.pressure*.22);
   }else{
     const hit=reach!==null;
-    if(hit)hurtTitan(dt*38.88/(BEAM_END-BEAM_WIND),end);
+    if(hit)hurtTitan(dt*giantCombat.beam.sustainedDamage/(BEAM_END-BEAM_WIND),end);
     else if(surface?.building)collapseBuilding(surface);
     giant.beamImpact=hit||range<1217?{hit,p:end}:null;
   }
@@ -2599,18 +2610,6 @@ function dorsalVolleyTick(a,phase){
       advancing:1-smooth(.82,1,length/Math.max(1,limit)),
       opacity:(.46+.51*smooth(0,.17,age))*(1-.82*smooth(.78,1,progress))};
     dorsalRays.push(ray);
-    if(a.ground){
-      const guarding=giantGuarding();
-      const hit=(guarding||!a.hit)&&giantStrikeContact(from,end,[24,60,96],r+15);
-      if(hit){
-        if(guarding){
-          ray.end=hit.point;
-          if(!a.blocked){giantHit(TITAN_DAMAGE.dorsal.giant,from,hit);a.blocked=true;}
-          else showGiantShield();
-        }else a.hit=giantHit(TITAN_DAMAGE.dorsal.giant,from,hit);
-        if(t.attack!==a)return;
-      }
-    }else if(hitAircraftWithBeam(a,ray,r+9))return;
     if(!scan||a.cityHits.size>=42||a.dorsalImpacts[i]>=2)continue;
     const contacts=tokyoBuildingHits(from,ray.end,r*.79,cityDamage.buildings,time);
     for(const contact of contacts){
@@ -2798,7 +2797,7 @@ function citySortieTick(dt,motion,previousOrbs){
   }
   if(mission.phase==="arrival"&&missionAge()>.93)openCityEngagement();
 }
-function titanTick(dt,motion){
+function titanTick(dt,motion,playerHeld){
   const t=titan;
   dorsalRays.length=0;
   if(!t.rig)return;
@@ -2847,7 +2846,7 @@ function titanTick(dt,motion){
     poseTitan();
   }else{
     const onFoot=giant.phase==="giant";
-    if(onFoot){
+    if(onFoot&&!playerHeld){
       const before=giant.p;
       const movement=t.attack?.rushCarry?"":groundForm.move(dt,time,input,t.base);
       if(cityActive()&&giant.swing?.kick&&giant.p[1]<before[1]){
@@ -2877,7 +2876,7 @@ function titanTick(dt,motion){
       if(t.attack)poseTitan();
       if(!onFoot)collideTitan(motion,previousOrbs);
       attackTick(dt);
-      if(onFoot){
+      if(onFoot&&!playerHeld){
         if(t.attack?.spec.kind!=="breath"||phaseOf(t.attack)<0)giantBeamTick(dt);
         giantMelee();
       }
@@ -2907,6 +2906,7 @@ function resetEncounter(fromBase=false,practice=false){
   t.woundPoint=null;t.lastWound=-Infinity;
   t.dorsalReady=time+4.8;dorsalRays.length=0;
   t.knock=null;t.impactAt=-Infinity;t.impactForce=0;t.stagger=0;
+  t.nextKickInterruptAt=-Infinity;
   t.attack=t.releasing=t.detonation=null;t.started=time;t.next=time+3.35;t.dead=-1;
   t.tactics=createTitanTactics(time);
   t.introDepth=t.introGlow=t.stagger=0;t.previousColliders=null;
@@ -2980,21 +2980,47 @@ function sweepPoint(a,k){
 }
 
  function resize(width,height){frameWidth=width;frameHeight=height;}
+ function holdPlayerForVolley(dt,entering){
+   if(entering){
+     resetButtons();
+     rollInput=0;
+     if(giant.phase==="flight")wingTips.fill(null);
+     else if(giant.phase==="giant"){
+       Object.assign(giant,{swing:null,throwing:null,forwardRoll:null,moveStep:null,
+         beam:null,clash:null,beamImpact:null,beamEnded:true,beamFinishAt:-Infinity,
+         nextPunch:time,nextChain:0,vel:[0,0,0],travel:[0,0,0],speed:0,pace:0});
+     }
+   }
+   if(giant.phase==="flight"){
+     lastSteer=time;
+     if(mission.phase==="takeoff"&&mission.lift!==null)mission.lift+=dt;
+   }else if(giant.phase==="giant"){
+     if(sortieLight)sortieLight.expiresAt+=dt;
+     if(giant.reaction){
+       giant.reaction.at+=dt;
+       giant.reaction.until+=dt;
+     }
+   }
+ }
  function tick(dt){
    if(hitPause>0){hitPause=Math.max(0,hitPause-dt);return;}
+   const wasHeld=dorsalFiring();
    time+=dt;
    if(flightEmergency?.kind==="crash"){crashTick(dt);atomicCollapseTick();return;}
    if(flightEmergency?.kind==="return"){returnToFlightTick(dt);atomicCollapseTick();return;}
    const startedInFlight=giant.phase==="flight";
+   const flightStart=startedInFlight?flight.p:null;
    const giantStart=giant.p;
-   const motion=startedInFlight?flightTick(dt):null;
+   const playerHeld=dorsalFiring();
+   if(playerHeld)holdPlayerForVolley(dt,!wasHeld);
+   const motion=startedInFlight&&!playerHeld?flightTick(dt):null;
    if(giant.phase==="transform")awakeningTick();
    if(giantTimeLeft()===0)beginGiantRetreat();
-   titanTick(dt,motion);
+   titanTick(dt,motion,playerHeld);
    if(flightEmergency?.kind==="crash")return;
-   if(startedInFlight&&giant.phase==="flight")finishFlight(dt,motion);
+   if(motion&&giant.phase==="flight")finishFlight(dt,motion);
    atomicCollapseTick();ordnanceTick(dt);gunTick(dt);releaseEnergyOrb();energyOrbsTick(dt);
-   if(giant.phase!=="transform"||awakeningRevealed())updateCamera(dt,motion?.old,giantStart);
+   if(giant.phase!=="transform"||awakeningRevealed())updateCamera(dt,flightStart,giantStart);
    if(flying&&mode===1&&armed()&&nearTitan(flight.p,360)){
      camera.eye=clipChaseEye(flight.p,camera.eye,titan.rig.bodyColliders);
    }
@@ -3042,6 +3068,7 @@ function sweepPoint(a,k){
    get targetDistance(){return targetDistance()},waypoint:mission.target,
    get camera(){return camera},get view(){return flightView()},get transition(){return transition},
    get dorsalCamera(){return giantCamera.dorsalView(time)},
+   get dorsalFiring(){return dorsalFiring()},
    get shake(){return giantCamera.intensity},get playerHit(){return playerHit},get protection(){return protection},
    get airHitAt(){return airHitAt},get airShotAt(){return airShotAt},
    get giantDefeatFocus(){return giant.phase==="down"?giantDefeatFocus():null},

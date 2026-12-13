@@ -6,6 +6,7 @@ export const giantCombat={
   hitProtection:.84,
   forwardRoll:{tapWindow:.28,invulnerableFrom:.24,invulnerableUntil:.57},
   energyThrow:{inputWindow:.32,cooldown:1.65,speed:840,damage:6},
+  beam:{sustainedDamage:38.88,finalDamage:8,clashWinDamage:52},
   guard:{duration:.62}
 };
 
@@ -16,8 +17,8 @@ export const hitReactions={
 };
 
 export const FLY_KICK={
-  id:"flyingKick",windupEnd:.53,landingAt:.98,recoveryEnd:1.20,reach:97,
-  contacts:[{at:.77,damage:36,height:56}]
+  id:"flyingKick",windupEnd:.53,landingAt:.98,recoveryEnd:1.20,reach:97,interruptCooldown:3.5,
+  contacts:[{at:.77,damage:32,height:56}]
 };
 
 // Toe arcs were sampled from the source clips and are used as logic hit volumes.

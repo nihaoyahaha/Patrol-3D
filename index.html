@@ -26,7 +26,6 @@
     <canvas id="world"></canvas>
     <canvas id="instruments" aria-hidden="true"></canvas>
     <div class="framing" aria-hidden="true"></div>
-    <button id="city-survey" class="utility view" type="button" aria-pressed="false" hidden>夜景巡览</button>
     <section id="intro" aria-labelledby="game-title">
       <img class="intro-art" src="./assets/title-tokyo-bay.webp" alt="" fetchpriority="high" decoding="async">
       <div class="intro-layout">
@@ -52,27 +51,42 @@
         </div>
       </div>
     </section>
+    <div class="battle-top" id="battle-top" hidden>
+      <div class="battle-health">
+        <div class="fighter-health fighter-health--player" id="player-state" hidden>
+          <div class="health-caption"><strong id="player-label">TCP 战机</strong><span id="player-percent">100%</span></div>
+          <div class="health-meter" role="progressbar" aria-label="玩家剩余生命" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i class="health-lag"></i><i class="health-fill"></i></div>
+        </div>
+        <div class="battle-clock" id="battle-clock" hidden>
+          <span id="battle-clock-label">交战用时</span><span id="battle-clock-value" role="timer">00:00</span>
+        </div>
+        <div class="fighter-health fighter-health--boss" id="boss" hidden>
+          <div class="health-caption"><strong>哥斯拉</strong><span id="boss-percent">100%</span></div>
+          <div class="health-meter" role="progressbar" aria-label="哥斯拉剩余生命" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i class="health-lag"></i><i class="health-fill"></i></div>
+        </div>
+      </div>
+      <div class="battle-support">
+        <div class="battle-player-actions">
+          <button id="light-request" type="button" aria-keyshortcuts="E" title="按 E 或点击立即变身" hidden><kbd>E</kbd> 立即变身</button>
+          <p class="light-status" id="light-status" hidden></p>
+        </div>
+        <div class="battle-notices">
+          <section class="sortie" id="sortie" hidden aria-label="出击状态">
+            <div class="sortie-row"><strong id="sortie-phase" role="status">基地起飞</strong><span id="sortie-range"></span></div>
+            <p id="sortie-note"></p>
+          </section>
+          <section class="sortie contact" id="transform-status" hidden aria-label="变身状态">
+            <div class="sortie-row"><strong id="transform-text" role="status">光之巨人 · 觉醒</strong></div>
+          </section>
+          <p class="battle-warning" id="warning" role="status" hidden></p>
+        </div>
+        <div class="battle-view-actions">
+          <button id="view" class="utility view" title="按 V 切换视角" aria-keyshortcuts="V"><small>视角</small><b id="view-name">追尾</b></button>
+          <button id="city-survey" class="utility view" type="button" aria-pressed="false" hidden>夜景巡览</button>
+        </div>
+      </div>
+    </div>
     <div id="combat" hidden>
-      <section class="sortie" id="sortie" hidden aria-label="出击状态">
-        <div class="sortie-row"><strong id="sortie-phase" role="status">基地起飞</strong><span id="sortie-range"></span></div>
-        <p id="sortie-note"></p>
-      </section>
-      <div class="boss" id="boss">
-        <div><strong>代号 · 泰坦巨兽</strong><output id="boss-percent">100%</output></div>
-        <div class="meter" role="progressbar" aria-label="巨兽剩余生命" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i class="lag"></i><i class="health"></i></div>
-        <p id="warning" role="status"></p>
-      </div>
-      <div class="player-state" id="player-state" hidden>
-        <div><strong id="player-label">机体耐久</strong><span id="player-percent">100%</span></div>
-        <div class="player-meter" role="progressbar" aria-label="玩家剩余生命" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
-        <button id="light-request" type="button" aria-keyshortcuts="E" title="按 E 或点击立即变身" hidden><kbd>E</kbd> 立即变身</button>
-        <p class="light-status" id="light-status" hidden></p>
-        <p class="light-status" id="light-timer" role="timer" hidden></p>
-      </div>
-      <section class="sortie contact" id="transform-status" hidden aria-label="变身状态">
-        <div class="sortie-row"><strong id="transform-text" role="status">光之巨人 · 觉醒</strong></div>
-      </section>
-      <button id="view" class="utility view" title="按 V 切换视角" aria-keyshortcuts="V"><small>视角</small><b id="view-name">追尾</b></button>
       <div id="touch" class="touch"><button id="boost">加力</button><button id="fire">导弹</button><button id="air-gun" title="长按向下扫射">机枪</button><button id="touch-kick" hidden>飞踢</button><button id="touch-ground-kick" hidden>踢击</button><button id="touch-throw" hidden title="投掷能量球">能量球</button><button id="touch-laser" hidden disabled>光线</button></div>
     </div>
     <section id="victory" hidden role="dialog" aria-modal="true" aria-labelledby="victory-title">

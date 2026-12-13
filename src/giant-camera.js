@@ -324,8 +324,9 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
       const placement={bearing:bearing+side*(approach*.22+progress*.14),radius:radius+approach*94,height:height+approach*50};
       dorsal.target={...titanShotFrame(scene,placement),focus:scene.focus};
       const {entryPhase}=dorsal,elapsed=scene.phase-entryPhase;
-      dorsal.weight=easeCamera(elapsed/(-.09-entryPhase));
-      const look=easeCamera(elapsed/Math.max(.75,-.54-entryPhase));
+      const returnBlend=easeCamera((scene.duration-scene.phase)/.65);
+      dorsal.weight=easeCamera(elapsed/(-.09-entryPhase))*returnBlend;
+      const look=easeCamera(elapsed/Math.max(.75,-.54-entryPhase))*returnBlend;
       dorsal.result=dorsalTravel(normal,dorsal.target,dorsal.weight,look,dorsal,dt);
       dorsal.exitAge=0;
       dorsal.exitWeight=dorsal.weight;

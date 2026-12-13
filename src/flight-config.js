@@ -39,6 +39,7 @@ export const flightConfig = {
     lensGain: .13,
     lensResponse: 7
   },
+  lockReacquireDelay: .32,
   missileAssist: {
     range: 880,
     holdRange: 1010,
@@ -52,6 +53,8 @@ export const flightConfig = {
     scanInterval: .065
   },
   missileCooldown: 6,
+  missileDamage: 14,
+  gunDamage: .60,
   cruiseDelay: 2.45,
   routeDelay: 2.65,
   boost: {

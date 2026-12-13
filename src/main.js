@@ -15,8 +15,8 @@ import {transformationCue} from "./transformation.js";
 const ids=["stage","world","instruments","boss","boss-percent","warning","intro","start","start-practice","loading","load-fill","load-label","load-percent","load-progress",
   "combat","view","view-name","touch","boost","fire","air-gun","gun-hint","touch-kick","touch-ground-kick","touch-throw","throw-hint","throw-state","victory","again","quick-replay","kill-time",
   "sortie","sortie-phase","sortie-range","sortie-note","ammo","sound","steering","steering-hint",
-  "player-state","player-label","player-percent","transform-status","transform-text","light-flash",
-  "light-request","light-status","light-timer",
+  "battle-top","battle-clock","battle-clock-label","battle-clock-value","player-state","player-label","player-percent","transform-status","transform-text","light-flash",
+  "light-request","light-status",
   "flight-controls","giant-controls","forward-roll-hint","touch-hint","victory-title","result-label","giant-practice","base-sortie","district-name","district-detail","city-survey"];
 const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
 const shell=ui.stage.closest(".shell");
@@ -58,6 +58,7 @@ function progress(amount){
 function showLoadError(message){
   shell.classList.add("title-screen");
   ui.intro.hidden=false;
+  ui["battle-top"].hidden=true;
   ui.combat.hidden=true;
   ui.victory.hidden=true;
   ui.loading.hidden=false;
@@ -69,6 +70,7 @@ function refresh(sim){
   const alive=sim.titan.dead<0,screenTouch=document.body.classList.contains("touch-screen");
   const air=sim.giant.phase==="flight",transforming=sim.giant.phase==="transform",ground=!air&&!transforming;
   const emergency=sim.flightEmergency,crashing=emergency?.kind==="crash";
+  const volleyLocked=sim.dorsalFiring;
   const returning=emergency?.kind==="return",retreating=sim.transformingUsed&&sim.giant.phase==="down";
   const {white}=transformationCue(Math.max(sim.awakeningAge,sim.returnAge));
   ui["light-flash"].hidden=white<=0;
@@ -78,29 +80,31 @@ function refresh(sim){
   const left=sim.giantTimeLeft,returnGrace=sim.reentryProtected;
   ui["light-request"].hidden=!sim.canTransform;
   ui["light-status"].hidden=!air||!sim.transformingUsed||crashing||returning||ended;
-  ui["light-timer"].hidden=left===null;
   write("light-status",returnGrace?"战机接管保护":"本局变身已使用");
-  if(left!==null)write("light-timer","变身剩余 "+sim.elapsedText(Math.ceil(left)));
   ui.intro.hidden=sim.flying;
+  ui["battle-top"].hidden=!sim.flying||ended||victoryPortrait;
   ui.combat.hidden=!sim.flying;
   ui.view.hidden=!alive||!air||Boolean(emergency);
+  ui.view.disabled=volleyLocked;
   ui.touch.hidden=!alive||Boolean(emergency)||sim.giant.phase==="down";
   ui["touch-kick"].hidden=ui["touch-ground-kick"].hidden=!ground;
+  ui["touch-kick"].disabled=ui["touch-ground-kick"].disabled=volleyLocked;
   const throwCooldown=Math.max(0,sim.throwReady-sim.time);
   const throwSeconds=Math.max(.1,throwCooldown).toFixed(1)+"秒";
   ui["touch-throw"].hidden=ui["throw-hint"].hidden=!ground||!sim.giantThrowAvailable;
-  ui["touch-throw"].disabled=throwCooldown>0||!sim.groundCombat;
+  ui["touch-throw"].disabled=volleyLocked||throwCooldown>0||!sim.groundCombat;
   write("touch-throw",throwCooldown>0?throwSeconds:"能量球");
   write("throw-state",throwCooldown>0?"能量球 "+throwSeconds:"能量球");
   ui.stage.classList.toggle("flying",sim.flying&&!ended);
   const missileCooldown=sim.missileCooldownLeft;
   const missileSeconds=Math.max(.1,missileCooldown).toFixed(1)+" 秒";
-  ui.fire.disabled=!(sim.canLaunchMissile&&missileCooldown===0||sim.groundCombat);
+  ui.fire.disabled=volleyLocked||!(sim.canLaunchMissile&&missileCooldown===0||sim.groundCombat);
   ui["air-gun"].hidden=ui["gun-hint"].hidden=!air;
   ui["air-gun"].disabled=!sim.canFireGun;
   ui["air-gun"].classList.toggle("active",sim.gunFiring);
   ui["gun-hint"].classList.toggle("secured",!sim.canFireGun);
   ui.boost.hidden=!air;
+  ui.boost.disabled=volleyLocked;
   ui.boost.classList.toggle("active",sim.afterburnerActive);
   const ammunition=ui.ammo.closest(".ammunition");
   ammunition.hidden=!air;ammunition.classList.toggle("secured",!sim.canLaunchMissile);
@@ -108,9 +112,16 @@ function refresh(sim){
   ammunition.style.setProperty("--charge",1-missileCooldown/flightConfig.missileCooldown);
   write("ammo",!sim.canLaunchMissile?"待命":missileCooldown>0?"冷却 "+missileSeconds:"就绪");
   ui.boss.hidden=!sim.combat||transforming||crashing||retreating||returning||victoryPortrait;
-  ui.sortie.hidden=!sim.enRoute||crashing;
+  ui.sortie.hidden=!sim.enRoute||Boolean(emergency)||volleyLocked;
   const showDurability=!transforming&&!ended&&!victoryPortrait&&(sim.combat||air&&sim.flying);
   ui["player-state"].hidden=!showDurability;
+  ui["battle-clock"].hidden=ui.boss.hidden;
+  if(!ui["battle-clock"].hidden){
+    const seconds=left===null?(alive?sim.time:sim.titan.dead)-sim.titan.started:Math.ceil(left);
+    write("battle-clock-label",left===null?"交战用时":"变身剩余");
+    write("battle-clock-value",sim.elapsedText(seconds));
+    ui["battle-clock"].classList.toggle("critical",sim.giantTimeCritical);
+  }
   ui["transform-status"].hidden=ended||(!crashing&&!sim.awakeningRevealed&&!retreating&&!returning);
   write("transform-text",crashing?(emergency.impactAt===null?"战机正在坠落":"战机坠毁"):
     returning?"战机恢复 · 即将接管":retreating?(sim.giant.hp===0?"巨人失去战斗能力":"变身时间耗尽")+" · 返回战机":"光之巨人 · 觉醒");
@@ -133,7 +144,7 @@ function refresh(sim){
     if(!refresh.priorEnded)ui.again.focus({preventScroll:true});
   }
   refresh.priorEnded=ended;
-  if(!sim.flying)return {touch:screenTouch,warningBottom:78};
+  if(!sim.flying)return {touch:screenTouch};
   const takingOff=sim.missionPhase==="takeoff", arrival=sim.missionPhase==="arrival";
   const streetPhase=sim.streetSweep?.stage;
   const streetWarning=streetPhase==="charging"?"巨兽抬头蓄能":streetPhase==="firing"?"原子吐息 · 俯仰横扫":"";
@@ -149,15 +160,16 @@ function refresh(sim){
     ui.sortie.classList.toggle("contact",arrival);
   }
   write("fire",ground?(sim.giant.clash?"连点压制":"近战"):missileCooldown>0?missileSeconds:"导弹");
-  write("touch-hint",ground?"拖动移动 · 向下拖动防御":transforming?"光之巨人 · 觉醒":"横拖滚转 · 长按加力");
+  write("touch-hint",volleyLocked?"齐射结束后恢复操控":ground?"拖动移动 · 向下拖动防御":transforming?"光之巨人 · 觉醒":"横拖滚转 · 长按加力");
   if(showDurability){
     const hp=air?sim.flight.hp/sim.AIRFRAME_HP:sim.giant.hp/sim.GIANT_HP,value=Math.ceil(hp*100);
-    write("player-label",air?"机体耐久":"光之巨人");
+    write("player-label",air?"TCP 战机":"光之巨人");
     write("player-percent",value+"%");
     ui["player-state"].style.setProperty("--hp",hp);
+    ui["player-state"].classList.toggle("fighter-health--giant",ground);
     ui["player-state"].classList.toggle("critical",hp<=.30);
     ui["player-state"].classList.toggle("timer-low",ground&&(sim.giantTimeCritical||hp<.30&&hp>0));
-    ui["player-state"].querySelector(".player-meter").setAttribute("aria-valuenow",String(value));
+    ui["player-state"].querySelector(".health-meter").setAttribute("aria-valuenow",String(value));
   }
   write("view-name",sim.dorsalCamera?.weight>.55?"背鳍特写":sim.modeNames[sim.mode]);
   const overhead=sim.mode===0;
@@ -169,16 +181,15 @@ function refresh(sim){
   const percent=Math.ceil(hp/maxHp*100);
   const phase=sim.phaseOf(attack);
   ui.boss.style.setProperty("--hp",hp/maxHp);ui.boss.style.setProperty("--lag",lag/maxHp);
-  ui.boss.classList.toggle("firing",Boolean(attack&&!attack.raid&&phase>=0));
-  ui.boss.querySelector(".meter").setAttribute("aria-valuenow",String(percent));
+  ui.warning.classList.toggle("firing",volleyLocked||Boolean(attack&&!attack.raid&&phase>=0));
+  ui.boss.querySelector(".health-meter").setAttribute("aria-valuenow",String(percent));
   write("boss-percent",percent+"%");
   const cue=attack?titanCue(attack.spec.kind,phase,attack.ground):null;
   const recovering=sim.groundCombat&&sim.time<sim.titan.tactics.recoverUntil&&sim.titan.releasing?.attack.ground;
   const defense=sim.groundCombat?(screenTouch?"向下拖动防御":"按住 ← 防御"):"立即规避";
-  const dorsalWarning=attack?.spec.kind==="dorsal"?(phase<0?
+  const dorsalWarning=volleyLocked?"背鳍齐射 · 操控暂停":attack?.spec.kind==="dorsal"&&phase<0?
     (attack.ground&&phase<dorsalTurnEnd-attack.spec.wind?"转身蓄能":"背鳍蓄能")+" · "+
-    Math.max(0,-phase).toFixed(1)+" 秒"+(attack.raid?"":" · "+defense):
-    attack.raid?"背鳍齐射 · 袭击街区":"背鳍齐射 · "+defense):"";
+    (-phase).toFixed(1)+" 秒":"";
   const aimedAtAircraft=air&&attack?.spec.kind==="breath"&&!attack.raid;
   const flightBreathWarning=aimedAtAircraft?(phase<0?"原子吐息 · 瞄准战机":"原子吐息 · 立即规避"):"";
   const giantBreathWarning=sim.groundCombat&&attack?.ground&&attack.spec.kind==="breath"&&phase>=-BREATH_LOCK?
@@ -197,9 +208,11 @@ function refresh(sim){
     titanGuard==="recovery"?"巨兽放下防御 · 反击时机":"";
   const airStatus=air&&sim.armed?(sim.airProvoked?"巨兽已被激怒":
     sim.tokyoActive?"巨兽正在破坏街区 · 命中后会反击":"巨兽尚未锁定战机"):"";
-  write("warning",!alive?"目标已消灭":sim.giant.clash?"光线对波 · 连按 Z 压制 "+Math.round(sim.giant.pressure*100)+"%":
-    blockNotice||attackWarning||guardNotice||(sim.giantHoldingGuard?"原地防御":sim.giantGuarding?"后退防御":airStatus));
-  return {touch:screenTouch,warningBottom:sim.enRoute?85:attack?95:75};
+  const notice=volleyLocked?dorsalWarning:!alive?"目标已消灭":sim.giant.clash?"光线对波 · 连按 Z 压制 "+Math.round(sim.giant.pressure*100)+"%":
+    blockNotice||attackWarning||guardNotice||(sim.giantHoldingGuard?"原地防御":sim.giantGuarding?"后退防御":airStatus);
+  ui.warning.hidden=(ui.boss.hidden&&!volleyLocked)||!notice;
+  write("warning",notice);
+  return {touch:screenTouch};
 }
 
 export let session=null;
@@ -221,7 +234,7 @@ export const boot=(async ()=>{
   }
   ui["city-survey"].addEventListener("click",()=>{
     if(survey)toggleSurvey(null);
-    else if(!sim.won&&!sim.failed&&!sim.flightEmergency){
+    else if(!sim.won&&!sim.failed&&!sim.flightEmergency&&!sim.dorsalFiring){
       if(canSeeCanyon())toggleSurvey("canyon");
       else if(sim.giantPractice)toggleSurvey("city");
     }
@@ -260,7 +273,9 @@ export const boot=(async ()=>{
     const canyon=canSeeCanyon();
     const touring=survey!==null;
     ui["city-survey"].hidden=(!sim.giantPractice&&!canyon&&!touring)||sim.titan.dead>=0||sim.failed||Boolean(sim.flightEmergency);
-    ui["city-survey"].classList.toggle("canyon-ready",canyon&&!touring);
+    ui["city-survey"].disabled=sim.dorsalFiring;
+    const battleTop=ui["battle-top"];
+    battleTop.classList.toggle("survey",touring);
     write("city-survey",touring?"返回战斗":canyon?"街谷镜头":"夜景巡览");
     ui.instruments.hidden=touring;
     stats.frames++;
@@ -270,6 +285,7 @@ export const boot=(async ()=>{
       scene.render(sim,surveyView(age),sim.time+age);
       return;
     }
+    hud.warningBottom=battleTop.hidden?0:Math.ceil(battleTop.getBoundingClientRect().bottom-ui.stage.getBoundingClientRect().top);
     scene.render(sim);
     const aim=sim.canLaunchMissile?sim.missileSolution(sim.view):null;
     const deck=cockpit.draw(sim,hud,aim);
@@ -291,7 +307,7 @@ export const boot=(async ()=>{
     stats.lastFrame=elapsed;
   }
   ui["light-request"].addEventListener("click",()=>{if(!survey)sim.requestLight();});
-  bindControls(ui.stage,ui,sim,()=>survey!==null||Boolean(sim.flightEmergency));
+  bindControls(ui.stage,ui,sim,()=>survey!==null||Boolean(sim.flightEmergency)||sim.dorsalFiring);
   window.addEventListener("keydown",unlockAudio);
   new ResizeObserver(resize).observe(ui.stage);
   ui.world.addEventListener("webglcontextlost",event=>{

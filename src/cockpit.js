@@ -1,7 +1,8 @@
 import {add,sub,mul,dot,axes,angle,mod,clamp,mix,smooth,PI} from "./math.js";
 import {TITAN_DEFEAT} from "./defeat.js";
+import {flightConfig} from "./flight-config.js";
 
-const neon="#b9f4e8", faded="#b0b6c3", amber="#ffc990";
+const neon="#b9f4e8", faded="#b0b6c3", amber="#ffc990", lockTint="#76ffba";
 const type='"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif';
 const digits='Consolas,"Courier New",'+type;
 const round=(n,width=3)=>String(Math.round(n)).padStart(width,"0");
@@ -17,6 +18,8 @@ export function createCockpit(canvas){
   radarTexture.width=62;radarTexture.height=40;
   const radar=radarTexture.getContext("2d");
   let width=1,height=1,ratio=1,lastRadar=-10;
+  let lockRound,lastLockAt=-Infinity,lockStartedAt=-Infinity;
+  const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
   const radarPalette=[[32,23,38],[65,37,38],[104,56,37],[159,86,54],[193,113,61],[228,160,82]];
   function size(w,h,dpr){
     width=w;height=h;ratio=dpr;
@@ -214,12 +217,12 @@ export function createCockpit(canvas){
     if(f.warn&&Math.floor(sim.time*5)%3!==2)text(f.warn,cx,cy-49,"#ffb087",15,"center",false,700);
     ctx.restore();
   }
-  function aimReticle(sim,view,panelTop,topSafe,opacity,aim){
+  function aimReticle(sim,view,panelTop,topSafe,opacity,aim,locked){
     const q=project(sim.missileSight(view),view);
     if(!q||q.x<13||q.x>width-13||q.y<topSafe+8||q.y>panelTop-9||opacity<=0)return;
-    const {x,y}=q,locked=aim.lock;
+    const {x,y}=q;
     const report=1-smooth(0,.20,sim.time-sim.airShotAt);
-    const tint=report>.38?"#ffe6b5":locked?neon:aim.status==="blocked"?amber:"#d5e7ef";
+    const tint=report>.38?"#ffe6b5":locked?lockTint:aim.status==="blocked"?amber:"#d5e7ef";
     const r=clamp(Math.min(width,height)*.034,13,24)*(sim.mode===2?.81:1)-report*1.6;
     ctx.save();
     ctx.globalAlpha=opacity;
@@ -237,7 +240,7 @@ export function createCockpit(canvas){
     ctx.strokeStyle=tint;ctx.lineWidth=locked?1.8:1.35;ctx.stroke();
     const shimmer=.62+.25*Math.sin(sim.time*6.5);
     ctx.globalAlpha=opacity*(locked||report>.04?1:shimmer);
-    const accent=aim.assisted?"#75ffd9":locked?"#9bfff5":"#f6cb93";
+    const accent=locked?lockTint:"#f6cb93";
     line({x:x-2.5,y:y+r+3},{x:x+2.5,y:y+r+3},accent,1.65);
     disk(x,y,1.65,tint,"#141e28",1.2);
     const age=sim.time-sim.airHitAt;
@@ -251,24 +254,51 @@ export function createCockpit(canvas){
     ctx.restore();
     return {x,y,r};
   }
-  function targetHud(sim,view,panelTop,topSafe,touch,reticle,aim){
-    const p=sim.titan.rig.focus,locked=aim.lock,c=locked?neon:"#ffc693";
+  function targetCorners(x,y,r,length){
+    ctx.beginPath();
+    for(const a of [-1,1])for(const b of [-1,1]){
+      ctx.moveTo(x+a*(r-length),y+b*r);
+      ctx.lineTo(x+a*r,y+b*r);
+      ctx.lineTo(x+a*r,y+b*(r-length));
+    }
+  }
+  function targetLabel(label,x,y,locked){
+    rectangle(x-72,y-13,144,18,locked?"#092c22ef":"#111925d9");
+    if(locked){
+      ctx.strokeStyle=lockTint;ctx.lineWidth=1;ctx.strokeRect(x-72,y-13,144,18);
+      rectangle(x-71,y-12,3,16,lockTint);
+    }
+    text(label,x,y,locked?"#deffea":"#ffc693",11,"center",false,700);
+  }
+  function targetHud(sim,view,panelTop,topSafe,touch,reticle,aim,lockAge){
+    const p=sim.titan.rig.focus,locked=Number.isFinite(lockAge),c=locked?lockTint:"#ffc693";
     const distance=Math.round(aim.distance);
     const range=distance.toLocaleString("zh-CN")+" 米";
     const target=project(p,view);
     const visible=target&&target.y>=topSafe+20&&target.y<=panelTop-36&&target.x>37&&target.x<width-37;
+    const lockStatus=aim.assisted?"自动锁定":"已锁定";
     ctx.save();
     ctx.shadowColor="#070e18";ctx.shadowBlur=4;
     if(visible){
-      const {x,y}=target,r=clamp(target.scale*25,15,41);
-      const status=locked?(aim.assisted?"自动锁定":"已锁定"):aim.status==="blocked"?"射线受阻":
+      const {x,y}=target,r=clamp(target.scale*25,locked?21:15,41);
+      const status=locked?lockStatus:aim.status==="blocked"?"射线受阻":
         aim.status==="range"?"超出射程":"对准巨兽";
-      const label=status+"  ·  "+range;
-      for(const a of [-1,1])for(const b of [-1,1]){
-        const origin={x:x+a*r,y:y+b*r};
-        line(origin,{x:origin.x-a*10,y:origin.y},c,locked?2:1.6);
-        line(origin,{x:origin.x,y:origin.y-b*10},c,locked?2:1.6);
+      const pulse=reducedMotion.matches?0:1-smooth(0,.48,lockAge);
+      ctx.save();
+      ctx.beginPath();ctx.rect(0,topSafe,width,panelTop-topSafe);ctx.clip();
+      if(pulse>0){
+        ctx.save();ctx.globalAlpha*=pulse*.65;
+        const spread=8+24*smooth(0,.48,lockAge);
+        targetCorners(x,y,r+spread,12);
+        ctx.strokeStyle=c;ctx.lineWidth=1.5;ctx.stroke();
+        ctx.restore();
       }
+      targetCorners(x,y,r+12*pulse,locked?Math.max(14,r*.55):10);
+      ctx.strokeStyle="#07121c";ctx.lineWidth=locked?6:3.4;ctx.stroke();
+      if(locked){ctx.shadowColor=c;ctx.shadowBlur=8+7*pulse;}
+      ctx.strokeStyle=pulse>.64?"#e5fff0":c;
+      ctx.lineWidth=locked?2.6+1.1*pulse:1.6;ctx.stroke();
+      ctx.restore();
       const labelX=clamp(x,75,width-75);
       let labelY=y+r+19<panelTop-49?y+r+17:y-r-8;
       if(reticle&&Math.abs(labelX-reticle.x)<75+reticle.r&&
@@ -276,8 +306,7 @@ export function createCockpit(canvas){
         const below=reticle.y+reticle.r+23;
         labelY=below<panelTop-49?below:reticle.y-reticle.r-13;
       }
-      rectangle(labelX-72,labelY-13,144,18,"#111925d9");
-      text(label,labelX,labelY,c,11,"center",false,700);
+      targetLabel(status+"  ·  "+range,labelX,clamp(labelY,topSafe+15,panelTop-7),locked);
     }else{
       const d=sub(p,view.eye),flyingBehind=!target&&sim.mode!==0;
       const fromPlane=sub(p,sim.flight.p);
@@ -292,9 +321,9 @@ export function createCockpit(canvas){
         (bottom-top)*.5/Math.max(.001,Math.abs(ny)));
       const px=width*.5+nx*border,py=(top+bottom)*.5+ny*border;
       polygon([[px+nx*10,py+ny*10],[px-nx*6-ny*6,py-ny*6+nx*6],[px-nx*6+ny*6,py-ny*6-nx*6]],c,"#101827",1.5);
-      const labelX=clamp(px-nx*74,67,width-67),labelY=py-ny*20+4;
-      rectangle(labelX-63,labelY-14,126,19,"#111925d9");
-      text((flyingBehind?"巨兽在后方":"巨兽")+" · "+range,labelX,labelY,c,11,"center",false,700);
+      const labelX=clamp(px-nx*74,75,width-75),labelY=py-ny*20+4;
+      const label=locked?lockStatus:flyingBehind?"巨兽在后方":"巨兽";
+      targetLabel(label+" · "+range,labelX,labelY,locked);
     }
     ctx.restore();
   }
@@ -325,6 +354,10 @@ export function createCockpit(canvas){
   }
   function draw(sim,{touch=false,warningBottom=74}={},missileAim=null){
     ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
+    if(lockRound!==sim.titan.started){
+      lockRound=sim.titan.started;
+      lastLockAt=lockStartedAt=-Infinity;
+    }
     if(!sim.flying)return 0;
     if(sim.titan.detonation){
       const age=sim.time-sim.titan.dead;
@@ -340,7 +373,7 @@ export function createCockpit(canvas){
       }
       if(sim.groundCombat&&gameplayHud>0){
         const q=project(sim.titan.rig.focus,sim.view);
-        if(q&&q.x>27&&q.x<width-27&&q.y>100&&q.y<height-42){
+        if(q&&q.x>27&&q.x<width-27&&q.y>warningBottom+12&&q.y<height-42){
           const r=13,tint=sim.giant.clash?"#ffe0bd":"#b2eaf3";
           ctx.globalAlpha=gameplayHud;
           for(const s of [-1,1]){
@@ -361,19 +394,26 @@ export function createCockpit(canvas){
     if(sim.titan.dead<0&&gameplayHud>0){
       ctx.globalAlpha=gameplayHud;
       if(sim.mode===0){
-        rectangle(17,22,58,63,"#132130e0");
-        text("北",46,41,amber,13,"center",false,700);
-        polygon([[46,46],[41,55],[51,55]],amber);
-        line({x:46,y:54},{x:46,y:63},amber);
-        text(round(bearing(sim.flight))+"°",46,78,"#fce4bd",12,"center",true);
+        const top=warningBottom+7;
+        rectangle(17,top,58,63,"#132130e0");
+        text("北",46,top+19,amber,13,"center",false,700);
+        polygon([[46,top+24],[41,top+33],[51,top+33]],amber);
+        line({x:46,y:top+32},{x:46,y:top+41},amber);
+        text(round(bearing(sim.flight))+"°",46,top+56,"#fce4bd",12,"center",true);
         text(knots(sim.flight)+" 节",21,height-42,"#f6ddbc",13,"left",true);
         text(feet(sim.flight.p[1])+" 英尺",21,height-23,"#f6ddbc",13,"left",true);
       }
       const exterior=sim.mode!==2?gameplayHud*(t?smooth(.32,.86,t.t):1):0;
       const aim=missileAim??sim.missileSolution(view);
-      const reticle=aimReticle(sim,view,y,warningBottom,Math.max(exterior,opacity),aim);
-      if(sim.enRoute)navigationHud(sim,view,y,warningBottom);
-      else if(sim.armed)targetHud(sim,view,y,warningBottom,touch,reticle,aim);
+      const locked=sim.canLaunchMissile&&aim.lock;
+      if(locked){
+        if(sim.time-lastLockAt>=flightConfig.lockReacquireDelay)lockStartedAt=sim.time;
+        lastLockAt=sim.time;
+      }
+      const lockAge=locked?sim.time-lockStartedAt:Infinity;
+      const reticle=aimReticle(sim,view,y,warningBottom,Math.max(exterior,opacity),aim,locked);
+      if(locked||!sim.enRoute&&sim.armed)targetHud(sim,view,y,warningBottom,touch,reticle,aim,lockAge);
+      else if(sim.enRoute)navigationHud(sim,view,y,warningBottom);
       ctx.globalAlpha=1;
     }
     const age=sim.time-sim.playerHit;

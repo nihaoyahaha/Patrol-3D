@@ -1,9 +1,9 @@
 import {dorsalPlantTime} from "./titan-dorsal.js";
 import {distanceToSegment,smooth} from "./math.js";
+import {flightConfig} from "./flight-config.js";
 
 const musicTracks={
-  takeoff:new URL("../assets/music/neon.mp3",import.meta.url).href,
-  combat:new URL("../assets/music/future-gladiator.mp3",import.meta.url).href,
+  aircraft:new URL("../assets/music/future-gladiator.mp3",import.meta.url).href,
   giant:new URL("../assets/music/big-rock.mp3",import.meta.url).href
 };
 const effectFiles={
@@ -11,7 +11,7 @@ const effectFiles={
   aircraftTakeoff:new URL("../assets/sfx/aircraft-takeoff.mp3",import.meta.url).href,
   afterburner:new URL("../assets/sfx/afterburner.mp3",import.meta.url).href,
   flightWind:new URL("../assets/sfx/aircraft-flight-wind.mp3",import.meta.url).href,
-  radarLock:new URL("../assets/sfx/aircraft-radar-lock.mp3",import.meta.url).href,
+  radarLock:new URL("../assets/sfx/aircraft-radar-lock.wav",import.meta.url).href,
   aircraftDamageWarning:new URL("../assets/sfx/aircraft-damage-warning.mp3",import.meta.url).href,
   aircraftCrashGround:new URL("../assets/sfx/aircraft-crash-ground.mp3",import.meta.url).href,
   aircraftCrashWater:new URL("../assets/sfx/aircraft-crash-water.mp3",import.meta.url).href,
@@ -59,7 +59,6 @@ const punchCues=[
   {url:new URL("../assets/sfx/giant-punch-1.mp3",import.meta.url).href,offset:.072}
 ];
 const actionCues={
-  radarLock:{offset:0,duration:.20,volume:.93},
   aircraftDamageWarning:{offset:0,duration:1.14,volume:.86},
   aircraftCrashGround:{offset:0,duration:1.46,volume:.91},
   aircraftCrashWater:{offset:.13,duration:1.59,volume:1.08},
@@ -93,6 +92,7 @@ const takeoffAudioOffset=.5;
 // Align each flare's strongest part with the white frame where the camera cuts.
 const transformAudioOffsets={transform:1.02,returnToAircraft:.10};
 const afterburnerCue={offset:.075,loopStart:2.17,loopEnd:4.26,volume:.95};
+const musicVolume=.40;
 const effectsVolume=.65;
 const breathLoopStart=2.7;
 const gunAudioOffset=.02,gunLoopEnd=1.4,collapseAudioOffset=.035,collapseChainGap=1.25;
@@ -102,7 +102,7 @@ const roarInterval=6;
 function musicCue(sim){
   if(!sim?.flying||sim.won||sim.failed||sim.titan.dead>=0||sim.flightEmergency)return null;
   if(sim.giant.phase==="giant")return "giant";
-  if(sim.giant.phase==="flight")return sim.combat?"combat":"takeoff";
+  if(sim.giant.phase==="flight")return "aircraft";
   return null;
 }
 
@@ -149,7 +149,7 @@ export function createAudio(music){
   let context,effectsGain,masterLimiter,active=true,track=null,musicRequest=null,musicBlocked=false,effectsRound=0;
   let gunVoice=null,afterburnerVoice=null,lastCollapseAt=-Infinity,collapseEndsAt=-Infinity;
   let breathVoice=null,chargeVoice=null,roarVoice=null,nextRoarAt=-Infinity,roarIndex=0;
-  let windVoice=null,radarLatched=false,lastRadarLockAt=-Infinity;
+  let windVoice=null,radarVoice=null,radarLatched=false,lastRadarLockAt=-Infinity;
   let nextEnvironmentAt=-Infinity;
   let rackReleaseUntil=null;
   const titanStepIndex={titanLandStep:0,titanWaterStep:0};
@@ -163,7 +163,7 @@ export function createAudio(music){
     masterLimiter.attack.value=.001;
     masterLimiter.release.value=.09;
     masterLimiter.connect(audio.destination);
-    gain.gain.value=.28;
+    gain.gain.value=musicVolume;
     audio.createMediaElementSource(music).connect(gain);
     gain.connect(masterLimiter);
     effectsGain=audio.createGain();
@@ -319,12 +319,20 @@ export function createAudio(music){
   }
   function updateRadarLock(locked){
     const now=context.currentTime;
-    if(locked){
-      lastRadarLockAt=now;
-      if(!radarLatched)radarLatched=event("radarLock")===true;
-    }else if(now-lastRadarLockAt>=.32){
-      radarLatched=false;
+    if(!locked){
+      if(now-lastRadarLockAt>=flightConfig.lockReacquireDelay)radarLatched=false;
+      return;
     }
+    lastRadarLockAt=now;
+    if(radarLatched)return;
+    const {buffer}=loadEffect(effectFiles.radarLock);
+    if(!buffer)return;
+    if(radarVoice&&playingEffects.has(radarVoice.source)){
+      radarVoice.gain.gain.setTargetAtTime(0,now,.008);
+      radarVoice.source.stop(now+.032);
+    }
+    radarVoice=playEffect(buffer,{volume:.93});
+    radarLatched=true;
   }
   function updateBreath(sim,advancing){
     const beam=advancing?sim.breathBeam:null;
@@ -404,7 +412,7 @@ export function createAudio(music){
     effectsRound++;
     for(const source of playingEffects)source.stop();
     playingEffects.clear();
-    gunVoice=afterburnerVoice=breathVoice=chargeVoice=roarVoice=windVoice=null;
+    gunVoice=afterburnerVoice=breathVoice=chargeVoice=roarVoice=windVoice=radarVoice=null;
     rackReleaseUntil=null;
     radarLatched=false;
     lastRadarLockAt=-Infinity;
