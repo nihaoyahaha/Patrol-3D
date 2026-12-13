@@ -20,7 +20,6 @@ const effectFiles={
   gunTitanHit:new URL("../assets/sfx/aircraft-gun-titan-hit.mp3",import.meta.url).href,
   vehicleBlast:new URL("../assets/sfx/vehicle-explosion.mp3",import.meta.url).href,
   buildingCollapse:new URL("../assets/sfx/building-collapse.mp3",import.meta.url).href,
-  roar:new URL("../assets/sfx/kaiju-roar.mp3",import.meta.url).href,
   titanBlast:new URL("../assets/sfx/kaiju-defeat-explosion.mp3",import.meta.url).href,
   titanLandStep:new URL("../assets/sfx/kaiju-footstep-land.wav",import.meta.url).href,
   titanWaterStep:new URL("../assets/sfx/kaiju-footstep-water.mp3",import.meta.url).href,
@@ -96,8 +95,11 @@ const musicVolume=.40;
 const effectsVolume=.65;
 const breathLoopStart=2.7;
 const gunAudioOffset=.02,gunLoopEnd=1.4,collapseAudioOffset=.035,collapseChainGap=1.25;
-const roarCues=[[.34,3.7],[6.04,9.8],[12.08,15.8]];
-const roarInterval=6;
+const roarFiles=Array.from({length:10},(_,i)=>{
+  const number=String(i+1).padStart(2,"0");
+  return new URL(`../assets/sfx/kaiju-roar-${number}.wav`,import.meta.url).href;
+});
+const roarSilence=10,ambientRoarSilence=20,roarEntryDelay=4;
 
 function musicCue(sim){
   if(!sim?.flying||sim.won||sim.failed||sim.titan.dead>=0||sim.flightEmergency)return null;
@@ -148,7 +150,8 @@ function oceanLevel(sim,[x,y,z]){
 export function createAudio(music){
   let context,effectsGain,masterLimiter,active=true,track=null,musicRequest=null,musicBlocked=false,effectsRound=0;
   let gunVoice=null,afterburnerVoice=null,lastCollapseAt=-Infinity,collapseEndsAt=-Infinity;
-  let breathVoice=null,chargeVoice=null,roarVoice=null,nextRoarAt=-Infinity,roarIndex=0;
+  let breathVoice=null,chargeVoice=null,roarVoice=null,roarIndex=0;
+  let nextRoarAt=-Infinity,nextAmbientRoarAt=null;
   let windVoice=null,radarVoice=null,radarLatched=false,lastRadarLockAt=-Infinity;
   let nextEnvironmentAt=-Infinity;
   let rackReleaseUntil=null;
@@ -391,22 +394,39 @@ export function createAudio(music){
     voice.gain.gain.linearRampToValueAtTime(level,voice.startedAt+Math.min(cue.fadeIn,remaining));
     chargeVoice={...voice,attack};
   }
-  function playRoar(buffer){
-    if(!buffer||roarVoice)return;
-    const [offset,end]=roarCues[roarIndex];
-    roarIndex=(roarIndex+1)%roarCues.length;
-    const {source,startedAt}=playEffect(buffer,{offset,volume:.34});
-    roarVoice=source;
-    nextRoarAt=startedAt+roarInterval;
-    source.addEventListener("ended",()=>{if(roarVoice===source)roarVoice=null;},{once:true});
-    source.stop(startedAt+end-offset);
-  }
-  function updateRoar(sim){
-    if(!sim.flying||sim.won||sim.failed||sim.titan.dead>=0||!sim.titanVisible){
-      if(roarVoice){roarVoice.stop();roarVoice=null;}
+  function playRoar(){
+    const now=context.currentTime;
+    if(roarVoice||now<nextRoarAt)return;
+    const url=roarFiles[roarIndex];
+    const {buffer,failed}=loadEffect(url);
+    if(!buffer&&!failed)return;
+    roarIndex=(roarIndex+1)%roarFiles.length;
+    if(failed){
+      effectBuffers.delete(url);
+      nextRoarAt=now+.25;
       return;
     }
-    if(context.currentTime>=nextRoarAt)event("roar");
+    const {source,startedAt}=playEffect(buffer,{volume:.34});
+    roarVoice=source;
+    const end=startedAt+buffer.duration;
+    nextRoarAt=end+roarSilence;
+    nextAmbientRoarAt=end+ambientRoarSilence;
+    source.addEventListener("ended",()=>{if(roarVoice===source)roarVoice=null;},{once:true});
+    loadEffect(roarFiles[roarIndex]);
+  }
+  function updateRoar(sim,advancing){
+    const now=context.currentTime,phase=sim.giant.phase;
+    const [x,,z]=phase==="giant"?sim.giant.p:sim.flight.p;
+    const [titanX,,titanZ]=sim.titan.base;
+    const near=Math.hypot(x-titanX,z-titanZ)<1700;
+    if(!advancing||!sim.flying||sim.won||sim.failed||sim.flightEmergency||
+      sim.titan.dead>=0||!sim.titanVisible||phase==="down"||!near){
+      if(roarVoice){roarVoice.stop();roarVoice=null;}
+      nextAmbientRoarAt=Math.max(nextAmbientRoarAt??-Infinity,now+roarEntryDelay);
+      return;
+    }
+    nextAmbientRoarAt??=now+roarEntryDelay;
+    if(!sim.titan.attack&&now>=nextAmbientRoarAt)event("roar");
   }
   function stopEffects(){
     effectsRound++;
@@ -427,12 +447,13 @@ export function createAudio(music){
     titanStepIndex.titanLandStep=titanStepIndex.titanWaterStep=0;
     if(effectsGain)effectsGain.gain.setValueAtTime(effectsVolume,context.currentTime);
     lastCollapseAt=collapseEndsAt=-Infinity;
-    nextRoarAt=-Infinity;
-    roarIndex=0;
   }
   function event(type,detail=0){
     if(type==="roundReset"){
       stopEffects();
+      nextRoarAt=-Infinity;
+      nextAmbientRoarAt=null;
+      roarIndex=0;
       return;
     }
     if(type==="rackRelease"){
@@ -444,9 +465,11 @@ export function createAudio(music){
       if(context.state==="running")updateRackRelease();
       return;
     }
+    if(!active||context?.state!=="running"||document.hidden)return;
+    if(type==="roar"){playRoar();return;}
     const punch=type==="giantPunchHit"?punchCues[detail%punchCues.length]:null;
     const url=punch?.url??effectFiles[type];
-    if(!url||!active||context?.state!=="running"||document.hidden)return;
+    if(!url)return;
     const clip=loadEffect(url);
     if(punch){
       if(clip.buffer)playEffect(clip.buffer,{offset:punch.offset,volume:.92});
@@ -501,10 +524,6 @@ export function createAudio(music){
       collapseEndsAt=now+clip.buffer.duration-collapseAudioOffset;
       return;
     }
-    if(type==="roar"){
-      playRoar(clip.buffer);
-      return;
-    }
     if(type==="tailSweep"||type==="tailImpact"){
       if(clip.buffer)playEffect(clip.buffer,{volume:type==="tailImpact"?1.45:1.2});
       return;
@@ -548,7 +567,7 @@ export function createAudio(music){
     });
   }
   function preloadEffects(){
-    for(const url of [...Object.values(effectFiles),...punchCues.map(cue=>cue.url)]){
+    for(const url of [...Object.values(effectFiles),...punchCues.map(cue=>cue.url),roarFiles[roarIndex]]){
       if(effectBuffers.get(url)?.failed)effectBuffers.delete(url);
       loadEffect(url);
     }
@@ -597,7 +616,7 @@ export function createAudio(music){
     updateTitanCharge(sim,advancing);
     updateBreath(sim,advancing);
     updateMusic(sim);
-    updateRoar(sim);
+    updateRoar(sim,advancing);
   }
   return {start,toggle,tick,event,pause,get active(){return active}};
 }
