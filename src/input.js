@@ -75,8 +75,18 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
   document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseControls();});
   window.addEventListener("keyup",event=>input.keys.delete(event.code));
   window.addEventListener("keydown",event=>{
-    if(blocked()||event.altKey||event.ctrlKey||event.metaKey)return;
+    if(event.altKey||event.ctrlKey||event.metaKey)return;
     const {code,repeat}=event;
+    if(blocked()){
+      // During the cutaway only remember held controls. Discrete moves and
+      // double-taps must never queue an attack after control is returned.
+      const held=sim.groundCombat?giantMoveKeyCodes.has(code):flightKeyCodes.has(code)||code===flightGunKey;
+      if(sim.dorsalFiring&&held&&!sim.flightEmergency){
+        event.preventDefault();
+        if(!repeat)input.keys.add(code);
+      }
+      return;
+    }
     if(code==="Enter"&&!repeat&&!sim.flying&&!event.target?.closest?.("button")){event.preventDefault();begin();}
     if(sim.groundCombat){
       const stamp=event.timeStamp/1000,inputWindow=giantCombat.energyThrow.inputWindow;

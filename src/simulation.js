@@ -81,8 +81,9 @@ export function createSimulation(coastGround,soundEvent=()=>{},coastRoof=()=>-In
  const giant=groundForm.hero;
  const giantCamera=createGiantCamera({ground,surfaceAt,
    obstructions:(eye,subject)=>tokyoBuildingHits(eye,subject,2,cityDamage.buildings,time).length});
- function resetButtons(){
-   input.left=false;input.pointer=null;input.x=input.y=0;input.boosts.clear();input.gunPointers.clear();input.keys.clear();
+ function resetButtons({keepKeys=false}={}){
+   input.left=false;input.pointer=null;input.x=input.y=0;input.boosts.clear();input.gunPointers.clear();
+   if(!keepKeys)input.keys.clear();
    giant.forwardTapAt=input.throwDownAt=input.throwUntil=-Infinity;
  }
  const flight={
@@ -790,6 +791,9 @@ function collapseTrafficOnSpan(span){
     const [x,,z]=pose.p;
     destroyCar({car,pose:{...pose,p:[x,TOKYO.grade+span.ruin*.65,z],slope:0}});
   }
+}
+function crushStreetTraffic(point,radius){
+  for(const nearby of traffic.within(point,time,radius).slice(0,4))destroyCar(nearby);
 }
 function gunTick(dt){
   while(gunHits.length&&time-gunHits[0].t>GUN_HIT_LIFE)gunHits.shift();
@@ -1811,7 +1815,7 @@ function crashTick(dt){
     failed=true;soundEvent("failure");
   }
 }
-const giantGuarding=()=>groundCombat()&&groundForm.isGuarding(input);
+const giantGuarding=()=>groundCombat()&&!dorsalFiring()&&groundForm.isGuarding(input);
 const canStrikeOnFoot=()=>groundCombat()&&!dorsalFiring()&&!giant.reaction&&!giant.forwardRoll&&!giant.throwing&&!giantGuarding();
 function giantForwardTap(stamp){
   if(groundCombat()&&!dorsalFiring()&&!giantGuarding()&&groundForm.tapForward(time,stamp))soundEvent("giantForwardRoll");
@@ -2563,6 +2567,7 @@ function atomicCollapseTick(){
     spawnBits(fall.point,22,76,["#ffcc95","#df8e68","#b6a9af"],1.18);
     if(giant.phase==="flight"&&targetDistance()<1350){giantCamera.impact(.27);soundEvent("impact");}
   }
+  cityDamage.settleFalls(time,atomicFalls,crushStreetTraffic);
 }
 function cityBreathReach(from,dir,range=streetSweep.range){
   if(dir[1]>=0)return range;
@@ -2982,8 +2987,9 @@ function sweepPoint(a,k){
  function resize(width,height){frameWidth=width;frameHeight=height;}
  function holdPlayerForVolley(dt,entering){
    if(entering){
-     resetButtons();
-     rollInput=0;
+     // Keep continuous keys and the roll edge. Clear gestures so the cutaway
+     // cannot finish a buffered throw or turn a held direction into a tap.
+     resetButtons({keepKeys:true});
      if(giant.phase==="flight")wingTips.fill(null);
      else if(giant.phase==="giant"){
        Object.assign(giant,{swing:null,throwing:null,forwardRoll:null,moveStep:null,

@@ -608,8 +608,8 @@ export function createAudio(music){
   function tick(sim,advancing=true,missileLocked=false){
     if(!active||context?.state!=="running")return;
     if(advancing&&rackReleaseUntil!==null)updateRackRelease();
-    if(gunVoice&&!sim.gunFiring)releaseGun();
-    updateAfterburner(sim.afterburnerActive);
+    if(gunVoice&&(!advancing||!sim.gunFiring))releaseGun();
+    updateAfterburner(advancing&&sim.afterburnerActive);
     updateFlightWind(sim,advancing);
     updateEnvironment(sim,advancing);
     updateRadarLock(advancing&&missileLocked);

@@ -54,14 +54,21 @@
     <div class="battle-top" id="battle-top" hidden>
       <div class="battle-health">
         <div class="fighter-health fighter-health--player" id="player-state" hidden>
-          <div class="health-caption"><strong id="player-label">TCP 战机</strong><span id="player-percent">100%</span></div>
+          <div class="health-caption">
+            <strong id="player-label">TCP 战机</strong>
+            <small id="light-hint" hidden></small>
+            <span class="health-readout"><small id="player-points"></small><span id="player-percent">100%</span></span>
+          </div>
           <div class="health-meter" role="progressbar" aria-label="玩家剩余生命" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i class="health-lag"></i><i class="health-fill"></i></div>
         </div>
         <div class="battle-clock" id="battle-clock" hidden>
           <span id="battle-clock-label">交战用时</span><span id="battle-clock-value" role="timer">00:00</span>
         </div>
         <div class="fighter-health fighter-health--boss" id="boss" hidden>
-          <div class="health-caption"><strong>哥斯拉</strong><span id="boss-percent">100%</span></div>
+          <div class="health-caption">
+            <strong>哥斯拉</strong>
+            <span class="health-readout"><small id="boss-points"></small><span id="boss-percent">100%</span></span>
+          </div>
           <div class="health-meter" role="progressbar" aria-label="哥斯拉剩余生命" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i class="health-lag"></i><i class="health-fill"></i></div>
         </div>
       </div>

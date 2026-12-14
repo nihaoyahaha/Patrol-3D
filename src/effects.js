@@ -15,6 +15,18 @@ function ink(value){
   if(!colors.has(value))colors.set(value,new THREE.Color(value));
   return colors.get(value);
 }
+// drawRange limits rasterization only. Upload just the live prefix of each pool.
+function commitPool(mesh,vertices){
+  const geometry=mesh.geometry;
+  geometry.setDrawRange(0,vertices);
+  mesh.visible=vertices>0;
+  if(!vertices)return;
+  for(const attribute of Object.values(geometry.attributes)){
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0,vertices*attribute.itemSize);
+    attribute.needsUpdate=true;
+  }
+}
 function pointCloud(scene,limit,glow){
   const coords=new Float32Array(limit*3),tints=new Float32Array(limit*4),radii=new Float32Array(limit);
   const geom=new THREE.BufferGeometry();
@@ -53,8 +65,8 @@ function pointCloud(scene,limit,glow){
     const c=ink(paint);coords.set([p[0],p[1],-p[2]],n*3);tints.set([c.r*gain,c.g*gain,c.b*gain,alpha],n*4);radii[n++]=r;
   }
   function commit(height){
-    geom.setDrawRange(0,n);points.visible=n>0;
-    if(n){for(const a of Object.values(geom.attributes))a.needsUpdate=true;mat.uniforms.height.value=height;}
+    commitPool(points,n);
+    if(n)mat.uniforms.height.value=height;
     n=0;
   }
   return {emit,commit};
@@ -125,8 +137,8 @@ function ribbons(scene,limit){
     }
   }
   function commit(){
-    geometry.setDrawRange(0,n*6);mesh.visible=n>0;
-    if(n){xyz.needsUpdate=true;tint.needsUpdate=true;band.needsUpdate=true;}n=0;
+    commitPool(mesh,n*6);
+    n=0;
   }
   return {segment,wingTrail,commit};
 }

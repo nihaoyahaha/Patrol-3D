@@ -59,6 +59,50 @@ function roadDecalAtlas(){
   return texture;
 }
 
+// One atlas for overhead route boards and the two pairs of station exits.
+function wayfindingAtlas(){
+  const canvas=document.createElement("canvas");
+  canvas.width=1536;canvas.height=1024;
+  const c=canvas.getContext("2d");
+  const panels=[
+    ["都心環状","Central Loop","C1","#047760"],
+    ["新 橋","Shimbashi","15","#0552a1"],
+    ["湾岸線","Bayshore Route","B","#057864"],
+    ["有 明","Ariake","357","#164f93"],
+    ["海浜公園","Kaihin Park","A2","#1d819d"],
+    ["海浜公園","Kaihin Park","A3","#1d819d"],
+    ["光 橋","Hikaribashi","B1","#c77736"],
+    ["光 橋","Hikaribashi","B2","#c77736"]
+  ];
+  function label(text,x,y,size,width){
+    c.font='bold '+size+'px "Yu Gothic","Meiryo","Microsoft YaHei",sans-serif';
+    c.textAlign="center";c.textBaseline="middle";c.fillText(text,x,y,width);
+  }
+  panels.forEach(([title,roman,code,color],i)=>{
+    c.save();c.translate(i%2*768,Math.floor(i/2)*256);
+    c.fillStyle=i<4?color:"#122332";c.fillRect(0,0,768,256);
+    c.lineWidth=7;c.fillStyle=c.strokeStyle="#efffff";
+    if(i<4){
+      c.strokeRect(16,13,736,230);
+      c.beginPath();c.arc(105,128,62,0,Math.PI*2);c.stroke();
+      label(code,105,130,61,105);
+      c.save();c.translate(657,126);
+      if(i%2)c.rotate(i===1?-.79:.79);
+      c.beginPath();c.moveTo(0,-77);c.lineTo(61,-12);c.lineTo(20,-12);
+      c.lineTo(20,72);c.lineTo(-20,72);c.lineTo(-20,-12);c.lineTo(-61,-12);c.fill();c.restore();
+    }else{
+      c.fillStyle=color;c.fillRect(0,0,768,20);c.fillRect(0,34,176,222);
+      c.fillStyle="#fcffff";label(code,91,147,92,144);
+      label("地下鉄",657,96,49,168);label("SUBWAY",657,164,34,161);
+    }
+    label(title,383,98,91,363);label(roman,383,188,45,366);
+    c.restore();
+  });
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=4;
+  return texture;
+}
+
 function reflectedStreetLight(shader,gain){
   shader.fragmentShader=shader.fragmentShader.replace("#include <emissivemap_fragment>",
     `#include <emissivemap_fragment>
@@ -133,7 +177,58 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
   }
 
   const blocks=[[-950,-781],[-743,-579],[-543,-402],[-386,-303],[-232,-65],[8,138],[211,297],[372,534]];
+  const boards=[];
+  function face(tile,x,h,z,width,height,yaw){
+    box(boards,x,y+h,z,width,height,1,0xffffff,yaw);
+    boards.at(-1).tile=tile;
+  }
+  function signBridge(side,z,tile){
+    // Traffic at negative x travels north (+z in the simulation, -Z in Three).
+    const edge=side*82.4,center=side*60;
+    if(!free(edge,z,1.5))return;
+    box(concrete,edge,y+.9,z,2,1.8,2,0x626678);
+    box(metal,edge,y+7.6,z,.74,15.2,.74,0x83929d);
+    for(const h of [12,14.5])box(metal,side*65.6,y+h,z,33.6,.43,.51,0x63727f);
+    for(let i=0;i<8;i++){
+      box(metal,side*(50.9+i*4.2),y+13.25,z,.27,4.9,.28,0x667989);
+      // Diagonal truss ribs use the same box batch as the main supports
+      metal.at(-1).axis=[i%2?4.2:-4.2,2.5,0];
+    }
+    box(metal,center,y+12,z+side*.63,21.1,7.25,.68,0x39495e);
+    face(tile,center,12,z+side*1.04,20.6,6.82,side>0?Math.PI:0);
+    for(const a of [-7,0,7]){
+      box(metal,center+a,y+15.67,z+side*1.3,.29,.24,1.66,0x84919f);
+      box(lights,center+a,y+15.51,z+side*2,2.6,.20,.42,0xade4ff);
+    }
+    box(haze,center,y+.068,z+side*4,23,1,15,tile%2?0x244994:0x157672);
+  }
+  function station(side,z,tile){
+    const x=side*96;
+    if(![-7,0,7].every(d=>free(x,z+d,4.3)))return;
+    box(concrete,x,y+.39,z,8.3,.39,15.4,0x78727a);
+    box(metal,x+side*3.72,y+2.9,z,.45,5.2,14.5,0x101828);
+    box(metal,x,y+5.49,z,8.7,.67,15.7,0x41495b);
+    box(metal,x-side*4,y+4.89,z,.61,2.84,14.8,0x263a4d);
+    face(tile,x-side*4.39,4.9,z,14.3,2.54,-side*Math.PI/2);
+    box(lights,x-side*4.26,y+3.40,z,.22,.21,14.4,0xffebb4);
+    for(const d of [-6.99,6.99]){
+      box(metal,x,y+2.61,z+d,7.93,4.9,.32,0x3b5261);
+      box(metal,x-side*3.86,y+2.40,z+d,.60,4.5,.65,0x8a99a4);
+      box(lights,x-side*4.18,y+2.22,z+d,.12,2.6,.31,0x9fc8e7);
+    }
+    for(const d of [-4.4,0,4.4]){
+      box(metal,x,y+1.15,z+d,6.8,1.18,.31,0x697a8b);
+      box(lights,x,y+1.78,z+d,6.8,.08,.31,0x8dbfcb);
+    }
+    box(paving,x-side*4.99,y+.246,z,1.7,1,13.8,0xe7ae4e);
+    box(haze,x-side*6.3,y+.265,z,15,1,23,0x5684a2);
+  }
   for(const side of [-1,1]){
+    for(const [z,tile] of [[-858,0],[-485,1],[-107,0],[242,1]]){
+      signBridge(side,z+side*16,tile+(side>0?2:0));
+    }
+    station(side,-158,side<0?4:5);
+    station(side,47,side<0?6:7);
     const inward=side*80.3,x=side*91.4;
     for(const [start,end] of blocks){
       const z=(start+end)*.5,length=end-start;
@@ -141,6 +236,16 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
       box(paving,x,y+.217,z,21.89,1,length-.14,side<0?0x5b5658:0x4b4c58);
       box(concrete,inward,y+.15,z,.71,.30,length,0x898078);
       box(paving,side*74.6,y+.023,z,7.1,1,length,0x2d453f);
+      // Leave boarding gaps at bus stops and open approaches to the crossings.
+      for(let c=start+16;c<end-14;c+=33){
+        if(crosses(c,46)||Math.abs(c+198)<23||Math.abs(c-250)<23)continue;
+        const px=side*80.4;
+        for(const h of [.79,1.6])box(metal,px,y+h,c,.19,.17,19.8,0x92a2ad);
+        for(const d of [-9.9,-3.3,3.3,9.9]){
+          box(metal,px,y+1,c+d,.32,1.54,.32,0x677280);
+          if(Math.abs(d)>8)box(lights,px,y+1.83,c+d,.36,.19,.36,0xef9c45);
+        }
+      }
       for(let at=start+13;at<end-10;at+=19){
         box(markings,side*70.55,y+.046,at,.25,1,9.8,0x8aa990);
         if(Math.floor(at/12)%3===0)stamp(5,side*78.9,at-.44,1.7,2.5,0,0x9a9aa2);
@@ -160,6 +265,21 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
       if(!crosses(z,22))bench(x-side*2.1,z+3.4,side);
     }
     for(const z of junctions){
+      // The south side already has a mast. Complete the opposite signal bank.
+      const signal=side*68,post=side*82.4,at=z+30.5;
+      box(metal,post,y+5.12,at,.55,10.24,.55,0x748398);
+      box(metal,side*74.5,y+9.97,at,16.8,.36,.45,0x768492);
+      box(metal,signal,y+9,at,5.18,1.77,1.04,0x16212d);
+      const go=z>0;
+      for(const s of [-1,1]){
+        box(metal,signal,y+9.83,at+s*.85,5.21,.18,1.01,0x222938);
+        for(const lamp of [-1,0,1]){
+          const on=lamp===(go?-1:1);
+          box(on?lights:metal,signal-lamp*s*1.57,y+9,at+s*.55,1.04,1.04,.24,
+            on?(go?0x35edb2:0xff4834):0x374254);
+        }
+      }
+      box(haze,signal,y+.07,at,8,1,16,go?0x226d66:0x913730);
       // Flush tactile pads and low amber markers frame the crossings.
       for(const d of [-28,28]){
         const sidePath=side*83.25,zebra=z+d;
@@ -225,6 +345,14 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
   }
 
   batch("Tokyo pedestrian paving and cycle lanes",floor,pavementMaterial(),paving,true);
+  const panels=new THREE.PlaneGeometry(1,1);
+  panels.setAttribute("panelTile",new THREE.InstancedBufferAttribute(Float32Array.from(boards,b=>b.tile),1));
+  const signMaterial=new THREE.MeshBasicMaterial({map:wayfindingAtlas(),color:new THREE.Color().setScalar(1.45)});
+  signMaterial.onBeforeCompile=shader=>{
+    shader.vertexShader="attribute float panelTile;\n"+shader.vertexShader.replace("#include <uv_vertex>",`#include <uv_vertex>
+      vMapUv=(vMapUv*.978+.011+vec2(mod(panelTile,2.),3.-floor(panelTile/2.)))*vec2(.5,.25);`);
+  };
+  const guides=batch("Tokyo route and station boards",panels,signMaterial,boards);
   const stencil=floor.clone();
   stencil.setAttribute("decalTile",new THREE.InstancedBufferAttribute(Float32Array.from(decals,m=>m.tile),1));
   const stencils=new THREE.MeshLambertMaterial({map:roadDecalAtlas(),alphaTest:.38,depthWrite:false});
@@ -249,6 +377,7 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
   return {treeCount,decals:decals.length,update(x,y,z,detailed){
     const distance=Math.hypot(x,z);
     const close=detailed&&y<360&&distance<1360;
+    guides.visible=distance<2500&&y<840;
     const geometry=close?closeTree:farTree;
     if(canopies.geometry!==geometry){canopies.geometry=geometry;canopies.castShadow=close;}
     canopies.visible=streetTrees.visible=hedges.visible=distance<3800;

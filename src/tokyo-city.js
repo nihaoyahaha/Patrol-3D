@@ -4,6 +4,10 @@ import {TOKYO,TOKYO_BLOCKS,TOKYO_CHAMFER,TOKYO_DISTRICTS,TOKYO_EXPRESSWAYS,TOKYO
   cityRandom,roadAltitude,tokyoSpanAt,hasTokyoRoofPlant,tokyoBuildingMasses,tokyoRoofPlant} from "./tokyo-layout.js";
 import {tokyoLandmark} from "./tokyo-forms.js";
 import {createTokyoStreets} from "./tokyo-streets.js";
+import {addTokyoRooftops} from "./tokyo-rooftops.js";
+import {createTokyoAsphalt} from "./tokyo-asphalt.js";
+import {createTokyoArcades} from "./tokyo-arcades.js";
+import {createExposedFloors} from "./tokyo-exposed-floors.js";
 import {createTokyoDamageLook,createTokyoFire} from "./tokyo-damage-effects.js";
 import {skylineFireLimit} from "./tokyo-street-fire.js";
 import {addTokyoHaze,createTokyoFooting} from "./tokyo-night-look.js";
@@ -14,13 +18,15 @@ import {sweepLampCut} from "./tokyo-street-sweep.js";
 function facadeMaterial(){
   const mat=new THREE.MeshStandardMaterial({metalness:.22,roughness:.53});
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader=`attribute float buildingStyle;varying float districtStyle;
-      varying vec3 building,face,dimensions;varying vec2 facadeKey;\n`+shader.vertexShader;
+    // Addresses are constant per instance. Interpolating them before hashing makes
+    // neighboring pixels in a single office switch lights as the camera moves.
+    shader.vertexShader=`attribute float buildingStyle;flat varying float districtStyle;
+      varying vec3 building,face;flat varying vec3 dimensions;flat varying vec2 facadeKey;\n`+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
       dimensions=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
       building=(position+.5)*dimensions;face=normal;
       facadeKey=instanceMatrix[3].xz;districtStyle=buildingStyle;`);
-    shader.fragmentShader=`varying vec3 building, face, dimensions;varying vec2 facadeKey;varying float districtStyle;
+    shader.fragmentShader=`varying vec3 building,face;flat varying vec3 dimensions;flat varying vec2 facadeKey;flat varying float districtStyle;
       float suite(vec2 key){
         vec3 k=fract(key.xyx*.1031);k+=dot(k,k.yzx+33.33);return fract((k.x+k.y)*k.z);
       }\n`+shader.fragmentShader;
@@ -32,7 +38,7 @@ function facadeMaterial(){
       float retail=step(2.65,districtStyle);
       float office=1.-step(.35,abs(1.-districtStyle));
       float narrow=suite(facadeKey-89.);
-      vec2 tile=vec2(across/mix(mix(4.4,6.6,narrow),8.1,office),building.y/mix(4.5,6.4,office));
+      vec2 tile=vec2(across/mix(mix(3.8,5.6,narrow),5.8,office),building.y/mix(4.3,5.45,office));
       vec2 cell=floor(tile),f=fract(tile);
       vec2 deriv=fwidth(tile),edge=clamp(deriv*.66,vec2(.016),vec2(.24));
       float border=smoothstep(.7,3.,min(across,width-across))*step(3.6,building.y)*step(building.y,dimensions.y-1.1);
@@ -40,24 +46,31 @@ function facadeMaterial(){
       float glass=(1.-smoothstep(.5-gap-edge.x,.5-gap+edge.x,abs(f.x-.5)))
         *smoothstep(sill-edge.y,sill+edge.y,f.y)*(1.-smoothstep(.84-edge.y,.84+edge.y,f.y))*border*(1.-abs(face.y));
       float story=suite(vec2(cell.y,address));
-      float room=suite(vec2(floor(cell.x/mix(1.,2.8,office)),cell.y)+vec2(address,2.31*address)+face.xz*9.);
+      float room=suite(vec2(floor(cell.x/mix(1.,2.4,office)),cell.y)+vec2(address,2.31*address)+round(face.xz)*9.);
       float distant=smoothstep(.37,1.49,max(deriv.x,deriv.y));
       float ventilation=smoothstep(.86,.92,fract((building.y+address*.06)/mix(32.,53.,office)))*step(15.,dimensions.y);
       float pier=smoothstep(.40,.48,abs(fract(across/mix(15.,23.,office))-.5))*(1.-distant);
       float podium=1.-smoothstep(7.,10.,building.y);
       float drips=abs(fract(across*.29)-.5)*suite(vec2(cell.x,address));
-      float lightSet=mix(.82,.83-.32*story,office);
+      float lightSet=mix(.72,.81-.28*story,office);
+      float mullion=smoothstep(.012,.032+edge.x,abs(f.x-.5));
+      float shade=1.-.55*step(.88,story)*(1.-smoothstep(.32,.63,f.y));
+      float ceiling=smoothstep(.61-edge.y,.72+edge.y,f.y);
       float lit=glass*step(.16,story)*step(lightSet,room)*(1.-ventilation*.90)*(1.-pier*.66);
-      lit=mix(lit,border*(1.-abs(face.y))*(.022+.093*story),distant);
-      vec3 windowColor=mix(vec3(1.,.59,.29),vec3(.49,.77,.88),clamp(office*.71+story*.51-residential*.26,0.,1.));
+      lit*=mix(.43,1.,mullion)*shade*(.46+.83*ceiling);
+      lit=mix(lit,border*(1.-abs(face.y))*mix(.039,.115,office),distant);
+      vec3 windowColor=mix(vec3(1.,.54,.26),vec3(.42,.75,1.),smoothstep(.24,.83,office*.52+story*.66+.31*narrow-residential*.19));
       float metalRib=.63+.37*smoothstep(.035,.19,f.y);
       float serviceGrille=.62+.26*smoothstep(.27,.59,fract(building.y*1.4))*(1.-distant);
       float cladding=mix(metalRib,serviceGrille,ventilation)*mix(1.,.68,pier)*(.90+room*.13);
       diffuseColor.rgb*=mix(cladding*(1.-drips*.37),.29+.11*office,glass);
-      diffuseColor.rgb+=glass*vec3(.004,.008,.014);
+      float sky=smoothstep(3.,210.,building.y);
+      float reflectBand=smoothstep(.16,.9,cos((across+address)*.093))*.55+.45;
+      diffuseColor.rgb+=glass*vec3(.009,.020,.035)*reflectBand*(.7+sky);
       diffuseColor.rgb*=1.+podium*(.18+.38*retail);`);
     shader.fragmentShader=shader.fragmentShader.replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
-      totalEmissiveRadiance+=windowColor*lit*(.07+.59*room*room)*mix(.78+.22*f.y,.63,distant);`);
+      totalEmissiveRadiance+=windowColor*lit*mix(.14+.69*room*room,.31,distant);
+      totalEmissiveRadiance+=vec3(.013,.032,.061)*glass*reflectBand*(.19+.86*sky);`);
   };
   return mat;
 }
@@ -112,32 +125,37 @@ function landmarkMesh(parts){
   }
   const glass=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.39,metalness:.21});
   glass.onBeforeCompile=shader=>{
-    shader.vertexShader="varying vec2 architectureUv;varying vec2 address;\n"+shader.vertexShader.replace(
-      "#include <begin_vertex>","#include <begin_vertex>\narchitectureUv=uv;address=position.xz;");
-    shader.fragmentShader=`varying vec2 architectureUv;varying vec2 address;
+    shader.vertexShader="varying vec2 architectureUv;flat varying float tower;\n"+shader.vertexShader.replace(
+      "#include <begin_vertex>","#include <begin_vertex>\narchitectureUv=uv;tower=cityBuilding;");
+    shader.fragmentShader=`varying vec2 architectureUv;flat varying float tower;
       float roomSeed(vec2 p){
         vec3 v=fract(vec3(p.xyx)*.1031);v+=dot(v,v.yzx+33.33);
         return fract((v.x+v.y)*v.z);
       }
     `+shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
-      vec2 t=architectureUv/vec2(5.8,5.1),c=floor(t),f=fract(t);
+      vec2 t=architectureUv/vec2(4.25,4.75),c=floor(t),f=fract(t);
       vec2 derivative=fwidth(t),fuzz=clamp(derivative*.65,vec2(.02),vec2(.20));
       float side=step(0.,architectureUv.y);
-      float pane=side*(1.-smoothstep(.34-fuzz.x,.34+fuzz.x,abs(f.x-.5)))*
-        (1.-smoothstep(.27-fuzz.y,.27+fuzz.y,abs(f.y-.53)));
-      float room=roomSeed(c+floor(address*.1)*.694),floorLight=roomSeed(vec2(c.y,floor(address.x*.027)));
+      float pane=side*(1.-smoothstep(.431-fuzz.x,.431+fuzz.x,abs(f.x-.5)))*
+        (1.-smoothstep(.338-fuzz.y,.338+fuzz.y,abs(f.y-.55)));
+      float room=roomSeed(c+vec2(3.7,1.91)*tower),floorLight=roomSeed(vec2(c.y,tower));
       float distanceFade=smoothstep(.38,1.33,max(derivative.x,derivative.y));
       vec2 panel=fract(architectureUv/vec2(32.,45.));
       float bracing=smoothstep(.32,.46,abs(panel.x-.5));
       float machineDeck=smoothstep(.83,.90,panel.y);
       float maintenance=max(bracing*.58,machineDeck);
-      float lit=mix(pane*step(.68,room)*step(.19,floorLight)*(1.-maintenance*.96),side*.087,distanceFade);
-      vec3 light=mix(vec3(.56,.76,1.),vec3(1.,.69,.54),step(.76,floorLight));
-      diffuseColor.rgb*=mix(1.-machineDeck*.57,.34,pane*(1.-maintenance));
+      float lit=mix(pane*step(.87-.40*floorLight,room)*step(.18,floorLight)*(1.-maintenance*.96),side*.109,distanceFade);
+      vec3 light=mix(vec3(.44,.80,1.),vec3(1.,.64,.33),step(.81,floorLight));
+      float slat=smoothstep(.625-fuzz.y,.765+fuzz.y,f.y);
+      float edge=1.-clamp(dot(normalize(vNormal),normalize(vViewPosition)),0.,1.);
+      float band=pow(.5+.5*cos(architectureUv.x*.133+tower),4.);
+      float sheen=side*pane*(.26+band*.76+edge*edge*1.15);
+      diffuseColor.rgb*=mix(.8-machineDeck*.4,.14,pane*(1.-maintenance));
       diffuseColor.rgb+=vec3(.022,.018,.016)*maintenance*(.59+.41*step(.42,fract(architectureUv.x*.58)));
-      diffuseColor.rgb*=.78+.16*smoothstep(.02,.19,abs(f.y-.5));
+      diffuseColor.rgb+=vec3(.024,.041,.069)*sheen;
     `).replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
-      totalEmissiveRadiance+=light*lit*(.09+.36*room);`);
+      totalEmissiveRadiance+=light*lit*mix((.12+.62*room)*(.42+slat*.93),.33,distanceFade)
+        +sheen*mix(vec3(.019,.047,.092),vec3(.086,.023,.053),smoothstep(.74,1.,band));`);
   };
   const mesh=new THREE.Mesh(shape,glass);
   mesh.name="Tokyo sculptural towers";
@@ -424,6 +442,7 @@ function nightWater(){
 export function createTokyoCity(scene){
   const root=new THREE.Group();root.name="Tokyo Night";root.position.z=-TOKYO.z;root.visible=false;scene.add(root);
   const fire=createTokyoFire(root),damageLook=createTokyoDamageLook(fire.heatTexture),footing=createTokyoFooting(root);
+  const exposed=createExposedFloors(root,damageLook);
   const sky=nightSky(),water=nightWater();root.add(sky,water.mesh);
   const boxShape=new THREE.BoxGeometry(1,1,1),rodShape=new THREE.CylinderGeometry(.5,.5,1,6);
   const corner=.5-TOKYO_CHAMFER;
@@ -471,7 +490,7 @@ export function createTokyoCity(scene){
       }
     }
     const mesh=new THREE.InstancedMesh(shape,material,items.length);mesh.name=name;
-    if(breakable)mesh.customDepthMaterial=damageLook.depth;
+    if(breakable)mesh.customDepthMaterial=kind==="wall"?damageLook.wallDepth:damageLook.depth;
     items.forEach((e,i)=>write(mesh,i,e));
     mesh.instanceMatrix.needsUpdate=true;mesh.receiveShadow=shadows;root.add(mesh);
     if(breakable)damageLook.register(mesh,kind,root,damageMaterials.get(material));
@@ -497,21 +516,8 @@ export function createTokyoCity(scene){
     }
   }
   const grade=TOKYO.grade;
-  const groundMat=new THREE.MeshStandardMaterial({color:0x232532,roughness:.59,metalness:.06});
-  groundMat.onBeforeCompile=shader=>{
-    shader.vertexShader="varying vec2 asphalt;\n"+shader.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nasphalt=(modelMatrix*vec4(position,1.)).xz;");
-    shader.fragmentShader="varying vec2 asphalt;\n"+shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
-      float grain=fract(43758.5453*sin(dot(floor(asphalt*3.8),vec2(12.9898,78.233))));
-      float dist=length(fwidth(asphalt));
-      float repairs=smoothstep(.51,.84,sin(asphalt.x*.11+cos(asphalt.y*.047))*.57+sin(asphalt.y*.093+sin(asphalt.x*.19))*.43);
-      float seam=1.-smoothstep(.13,.27,abs(mod(asphalt.x+91.,9.8)-4.9+.05*sin(asphalt.y*.20)));
-      diffuseColor.rgb*=(.90+.25*(grain-.5)*exp(-dist*.35)-repairs*.24)*(1.-seam*.11*exp(-dist*.75));`);
-    shader.fragmentShader=shader.fragmentShader.replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
-      roughnessFactor=mix(roughnessFactor,.37,repairs*.58);`);
-    shader.fragmentShader=shader.fragmentShader.replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
-      reflectedLight.indirectSpecular*=.39;
-      reflectedLight.directSpecular*=.72;`);
-  };
+  const asphalt=createTokyoAsphalt(fire.heatTexture);
+  const groundMat=asphalt.material;
   for(const [left,right,near,far] of TOKYO_DISTRICTS){
     const w=right-left,d=far-near,x=(right+left)/2,z=(near+far)/2;
     const ground=new THREE.Mesh(new THREE.PlaneGeometry(w,d).rotateX(-Math.PI/2),groundMat);
@@ -523,7 +529,18 @@ export function createTokyoCity(scene){
 
   const styles=[0x394852,0x303b43,0x545354,0x47434a];
   const panels=[0x6c6d5f,0x6d8790,0x7e756b,0x73585a];
+  // Separate groups of storeys share one existing facade draw call. During a
+  // fall the crush plane can reach each band independently of the roof.
+  function stackedWall(list,x,y,z,w,h,d,tone,style,detail){
+    const bands=detail?Math.min(9,Math.max(1,Math.ceil(h/24))):1;
+    const rise=h/bands;
+    for(let level=0;level<bands;level++){
+      box(list,x,y+(level+.5)*rise,z,w,rise,d,tone);
+      list.at(-1).style=style;
+    }
+  }
   const districtLights=[0x5dd5b7,0x9cdbf0,0xf4a642,0xf76db0];
+  const arcades=createTokyoArcades({box,batch,metal,lights,wetNeon});
   function storefront(b,index){
     const side=b.x<0?1:-1,x=b.x+side*b.w*.49,z=b.z-b.d*.055;
     const lit=b.x<0?0xffb050:0x65d5ee;
@@ -623,8 +640,7 @@ export function createTokyoCity(scene){
     for(const [i,part] of parts.entries()){
       const {x,y,z,w,d,h}=part,top=y+h;
       const tint=i%3===1?cladding[b.style]:styles[b.style];
-      box(towerSections,x,y+h*.5,z,w,h,d,tint);
-      towerSections.at(-1).style=b.style;
+      stackedWall(towerSections,x,y,z,w,h,d,tint,b.style,focal);
       box(towerTrim,x,top-.44,z,w+2.25,2.7,d+2.25,0x484950);
       if(i===0||i===2||i===parts.length-1){
         const border=(u,v)=>[x+u*(w+2.3),top+.83,z+v*(d+2.3)];
@@ -716,14 +732,17 @@ export function createTokyoCity(scene){
       }
       if(i<12){
         const scheme=b.x<0?0:1,tone=neonPalette[scheme].tone,sign=b.x<0?1:-1;
-        const x=b.x+sign*b.w*.49,z=b.z-b.d*.07;
-        box(metal,x,grade+17,z,1.38,24,18,0x464353);
-        box(neon[scheme],x+sign*.76,grade+17,z,16,21,1,undefined,sign*Math.PI/2);
-        beam(metal,[x,grade+28,z],[x-sign*b.w*.25,grade+27,z],1.5,0x657280);
-        beam(metal,[x,grade+7,z],[x-sign*b.w*.25,grade+7,z],1.35,0x657280);
+        // The lower ring bulges beyond the tower footprint. Mount the screen
+        // clear of the curved glass and above the shopping arcade's canopy.
+        const x=b.x+sign*(b.w*.53+1.8),z=b.z-sign*b.d*.035;
+        box(metal,x,grade+23.5,z,1.38,24,18,0x464353);
+        box(neon[scheme],x+sign*.82,grade+23.5,z,16,21,1,undefined,sign*Math.PI/2);
+        for(const y of [13,34]){
+          beam(metal,[x,grade+y,z],[x-sign*b.w*.25,grade+y,z],1.35,0x657280);
+        }
         box(wetNeon,x+sign*18,grade+.062,z,57,1,b.d*.72,tone,Math.PI/2);
         box(buildingContact,b.x,grade+.025,b.z,b.w+32,1,b.d+35,0x0a0a10);
-        storefront(b,i);
+        arcades.add(b);
         facadeServices(b,i);
       }
       return;
@@ -735,8 +754,7 @@ export function createTokyoCity(scene){
     for(const [tier,part] of parts.entries()){
       const {x,y,z,w,h,d}=part;
       const tint=tier===1||(!mid&&tier===0)?styles[b.style]:panels[b.style];
-      box(shells,x,y+h*.5,z,w,h,d,tint);
-      shells.at(-1).style=b.style;
+      stackedWall(shells,x,y,z,w,h,d,tint,b.style,close);
       if(close||mid&&tier===0)box(concrete,x,y+h-.21,z,w+.99,Math.min(2.1,1.07+h*.013),d+.99,0x47474e);
     }
     if(hasTokyoRoofPlant(b,i))services(peak,b.style,i,close);
@@ -744,11 +762,13 @@ export function createTokyoCity(scene){
       box(concrete,b.x,grade+.26,b.z,b.w+12,.52,b.d+12,0x4e4d52);
       box(buildingContact,b.x,grade+.025,b.z,32+b.w,1,35+b.d,0x09090e);
       flank(parts[1]??base,b.style,i);
-      if(b.style===3||i%8===1)storefront(b,i);
+      if(Math.abs(b.x)<412&&Math.abs(b.z)<720)arcades.add(b);
+      else if(b.style===3||i%8===1)storefront(b,i);
       else box(concrete,b.x,grade+7.4,b.z,b.w+1.4,1.35,b.d+1.4,panels[b.style]);
     }
   });
   owner=-1;
+  addTokyoRooftops({batch,metal,lights});
 
   for(const {id,x,y,z,w,h,d} of TOKYO_LINK_STRUCTURES){
     owner=id;
@@ -1033,17 +1053,59 @@ export function createTokyoCity(scene){
   for(const site of TOKYO_RAID_SITES){
     const {x,z,w,d,h,style}=site;
     owner=site.id;
-    box(shells,x,grade+h*.5,z,w,h,d,styles[style]);
-    shells.at(-1).style=style;
+    stackedWall(shells,x,grade,z,w,h,d,styles[style],style,true);
     box(concrete,x,grade+h-.7,z,w+1,2,d+1,0x555964);
     box(concrete,x-7,grade+h+1.1,z-d*.22,w*.32,2.1,d*.27,0x393c44);
-    box(concrete,x,grade+5,z,w+2,1.5,d+2,0x535059);
+    // The three towers bordering the opening encounter are seen from both
+    // the bay and the avenue. Keep trim, signage and podium on their damage id.
+    const side=Math.sign(-x),wall=x+side*w/2,south=z-d/2;
+    const accent=[0xffa556,0x52d8ff,0xf99272][style];
+    const steel=[0x61535d,0x3c5365,0x635767][style];
+    arcades.add(site);
+    for(const band of [.12,.65,.965]){
+      const level=grade+h*band;
+      box(metal,x,level,z,w+3.5,band>.9?4.1:1.9,d+3.5,steel);
+      box(lights,x,level-.77,south-1.82,w*.98,.42,.24,accent);
+      box(lights,wall+side*1.82,level-.77,z,.24,.42,d*.97,accent);
+    }
+    const y=grade+h*.53;
+    for(const edge of [-1,1]){
+      const xx=x+edge*w*.428,zz=z+edge*d*.443;
+      box(metal,xx,y,south-.72,2.7,h*.96,2.55,steel);
+      box(metal,wall+side*.78,y,zz,2.69,h*.96,2.4,steel);
+      for(let k=0;k<3;k++){
+        const py=grade+h*(.32+.083*k);
+        box(lights,xx,py,south-2.08,.59,h*.064,.29,accent);
+        box(lights,wall+side*2.15,py,zz,.29,h*.064,.59,accent);
+      }
+    }
+    if(style===1){
+      // Recessed media wall and asymmetrical illuminated ribs on the bay side.
+      const xPanel=x-w*.115,yPanel=grade+h*.404;
+      box(metal,xPanel,yPanel,south-1,w*.435,h*.456,2.7,0x1e2331);
+      box(neon[1],xPanel,yPanel,south-2.42,w*.393,h*.42,1);
+      for(let n=0;n<4;n++){
+        const xFin=x+w*(.185+n*.053),rise=h*(.84-.087*n);
+        box(metal,xFin,grade+h-rise*.50,south-1.18,1.3,rise,3.27,0x62849b);
+        box(lights,xFin,grade+h-rise*.23,south-2.86,.51,rise*.43,.15,accent);
+      }
+    }else{
+      const level=grade+h*.77;
+      box(metal,wall+side*.83,level,z,2.45,14,d*.70,0x171926);
+      box(signs[style===2?3:0],wall+side*2.18,level,z,d*.65,12,1,undefined,side*Math.PI/2);
+      for(let i=0;i<5;i++){
+        const r=grade+h*(.24+i*.081);
+        box(metal,wall+side*.92,r,z,2.4,.78,d*.84,steel);
+        box(metal,x,r,south-.92,w*.84,.78,2.4,steel);
+      }
+    }
   }
   owner=-1;
+  arcades.finish();
   const windows=facadeMaterial(),sculpture=landmarkMesh(sculpted);
   damageLook.register(sculpture,"wall",root,sculpture.material);
   damageLook.materialDamage(sculpture.material,"wall");
-  sculpture.customDepthMaterial=damageLook.depth;root.add(sculpture);
+  sculpture.customDepthMaterial=damageLook.wallDepth;root.add(sculpture);
   facadeDistricts(windows,shells);
   masonry("Tokyo chamfered tower sections",prism,windows,towerSections);
   batch("Tokyo raised roof edges",prism,new THREE.MeshStandardMaterial({metalness:.33,roughness:.56}),towerTrim,true,"structure");
@@ -1109,18 +1171,23 @@ export function createTokyoCity(scene){
   }
   tails.renderOrder=7;shadows.renderOrder=5;
   const hiddenPart={x:0,y:-100,z:0,w:0,h:0,d:0};
-  const drawnWrecks=[];
+  // Undefined = never drawn, null = driving, hiddenPart = closed span, or a wreck.
+  const carStates=[];
   let lastTrafficTime=-1,lastWreckCount=-1;
   function trafficFrame(sim){
     const {time}=sim,{wrecks,frame,roadClosed}=sim.traffic;
     if(lastTrafficTime===time&&lastWreckCount===wrecks.size)return;
     lastTrafficTime=time;lastWreckCount=wrecks.size;
     const poses=frame(time);
+    let appearanceDirty=false;
     tokyoCars.forEach(({id:i,sign,crosswise,truck,length,width,body,cabin,cabinLength,cabinShift,color})=>{
       const wreck=wrecks.get(i);
-      if(wreck&&drawnWrecks[i]===wreck)return;
-      drawnWrecks[i]=wreck;
-      if(!wreck&&roadClosed(poses[i])){
+      const state=wreck??(roadClosed(poses[i])?hiddenPart:null);
+      const changed=carStates[i]!==state;
+      if(state&&!changed)return;
+      carStates[i]=state;
+      appearanceDirty||=changed;
+      if(state===hiddenPart){
         for(const [mesh] of batches){
           const stride=mesh.instanceMatrix.count/tokyoCars.length;
           for(let j=0;j<stride;j++)write(mesh,i*stride+j,hiddenPart);
@@ -1132,7 +1199,7 @@ export function createTokyoCity(scene){
       const side=i%2?1:-1;
       function part(along,across,height,w,h,d,color,lean=0,heading=0,pitchOffset=0){
         return {x:x+(crosswise?along:across),y:y+slope*along+height,z:z+(crosswise?across:along),
-          w,h,d,color,rotation:rotation+heading,pitch:pitch+pitchOffset,roll:lean};
+          w,h,d,color:changed?color:undefined,rotation:rotation+heading,pitch:pitch+pitchOffset,roll:lean};
       }
       write(traffic,i,part(0,0,body*.5+(wreck?.16:carChassisClearance),width,wreck?body*.72:body,length,
         wreck?0x514348:color,wreck?side*.14:0));
@@ -1146,7 +1213,7 @@ export function createTokyoCity(scene){
           write(wheels,i*4+j*2+l,part(axle,across,tire*(wreck?.40:.50),.43,tire,tire,undefined,
             wreck?side*.17:0,wreck&&l===j?side*.20:0));
         }
-        write(debris,i*2+j,wreck?part(j===0?length*.47:-length*.34,side*(j===0?1:-1)*width*.64,
+        if(changed)write(debris,i*2+j,wreck?part(j===0?length*.47:-length*.34,side*(j===0?1:-1)*width*.64,
           j===0?.49:.36,width*.67,.19,length*.23,j===0?0x51434a:0x435258,side*.32,side*(j===0?.48:-.32),j===0?-.32:.19):hiddenPart);
         const front=j===0,dir=front?sign:-sign,hue=front?0xfff2db:0xff261e;
         for(let l=0;l<2;l++){
@@ -1158,8 +1225,8 @@ export function createTokyoCity(scene){
       }
     });
     for(const [mesh] of batches){
-      mesh.instanceMatrix.needsUpdate=true;
-      if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+      if(mesh!==debris||appearanceDirty)mesh.instanceMatrix.needsUpdate=true;
+      if(appearanceDirty&&mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
     }
   }
   // The same small light pool illuminates actors, asphalt and nearby façades.
@@ -1214,8 +1281,14 @@ export function createTokyoCity(scene){
     updateSweepLamps(sim);
     footing.update(sim,heroFeet);
     damageLook.update(sim.cityDamage,sim.time);
+    asphalt.update(sim.cityDamage);
     damageLook.updateView(sim,camera,tracking);
+    exposed.update(sim.cityDamage,sim.time,camera);
     fire.update(sim.cityDamage,sim.time,camera,lookTime);
+    if(tracking==="dorsal"){
+      const tips=sim.titan.rig.finTips;
+      if(tips?.length)fire.clearFinView(camera,tips[Math.floor(tips.length/2)],sim.dorsalCamera.weight);
+    }
     const skyUniforms=sky.material.uniforms;
     skyUniforms.fireClock.value=lookTime;
     for(const [i,channel] of skyUniforms.fireDistricts.value.entries()){

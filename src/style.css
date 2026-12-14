@@ -239,6 +239,20 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
 }
 .health-caption strong { white-space: nowrap; font-size: clamp(11px, 1.35vw, 17px); letter-spacing: .07em; }
 .health-caption span { font: 700 clamp(11px, 1.25vw, 15px) var(--digits); font-variant-numeric: tabular-nums; }
+.health-readout { display: flex; align-items: center; gap: 10px; }
+.health-readout small, #light-hint { display: none; }
+@media (min-width: 901px) and (pointer: fine) {
+  .health-readout small {
+    display: block;
+    color: #d2dae4;
+    font: 12px/1 var(--digits);
+    padding-right: 10px;
+    border-right: 1px solid #ccd5e24a;
+  }
+  .fighter-health--boss .health-readout { flex-direction: row-reverse; }
+  .fighter-health--boss .health-readout small { padding: 0 0 0 10px; border: 0; border-left: 1px solid #ccd5e24a; }
+  #light-hint { display: block; margin: 0 auto 0 6px; color: #b6efff; font-size: 11px; }
+}
 .health-meter {
   position: relative;
   height: clamp(15px, 2.8vh, 26px);
@@ -308,6 +322,18 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
   border-block-end: 1px solid #b58b6d;
 }
 .battle-warning.firing { color: #ffb59e; border-color: #e17c67; }
+@media (pointer: fine) {
+  .battle-warning.charging { position: relative; min-width: min(195px,100%); border-color: #7d4742; }
+  .battle-warning.charging::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 2px;
+    background: linear-gradient(90deg,#f47d58,#ffdf98);
+    transform-origin: left;
+    transform: scaleX(var(--windup,0));
+  }
+}
 .weapon>i{position:absolute;inset:0;transform-origin:left}
 .touch{display:none;position:absolute;right:18px;bottom:22px;gap:7px}.touch button{min-width:43px;padding:11px 9px;background:#1b2331eb;border:1px solid #89969d;color:#e7f8f4;font-size:12px}.touch button:active,.touch button.active{background:#3e5b69}.touch #touch-laser{border-color:#9fe3df}.touch-screen .touch{display:flex}
 #victory{position:absolute;inset:0;z-index:5;display:grid;place-items:center;background:#1615229e;cursor:auto}.result{text-align:center;width:min(450px,88%);padding:27px;background:#171b29;border:1px solid #f3ad90a0;box-shadow:0 22px 60px #150f23bb}.result .mission{justify-content:center;margin:0}.result h2{font-size:clamp(34px,5.2vw,63px);margin:10px 0;color:#fff0ca;letter-spacing:.1em}.result #kill-time{color:#c6b8bc;margin:0 0 22px}.result .primary{margin:auto}

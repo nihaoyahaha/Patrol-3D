@@ -2,6 +2,10 @@ import * as THREE from "three";
 import {TOKYO,TOKYO_STRUCTURE_COUNT,TOKYO_COLLAPSE_TIME,cityRandom,tokyoRuinScale,tokyoBuildingHits} from "./tokyo-layout.js";
 import {smooth} from "./math.js";
 import {createStreetFireField,streetFireStep,streetHeatSize} from "./tokyo-street-fire.js";
+import {facadeImpact,isCityBuilding} from "./tokyo-fracture.js";
+import {collapseVertex,breachVaryings,breachFunctions,fractureWall} from "./tokyo-collapse-look.js";
+import {createTokyoWreckage} from "./tokyo-wreckage.js";
+import {createTokyoFractureFx} from "./tokyo-fracture-fx.js";
 
 const grade=TOKYO.grade,buildings=TOKYO_STRUCTURE_COUNT;
 const structureRise=b=>(b.kind==="link"?b.y-grade:0)+b.h;
@@ -12,8 +16,11 @@ const streetHazeLimit=52;
 const rubbleColors=[0x37313a,0x534850,0x65595b,0x343943,0x423c43];
 
 export function createTokyoDamageLook(streetHeat){
-  const data=new Float32Array(textureWidth*textureHeight*4);
-  const texture=new THREE.DataTexture(data,textureWidth,textureHeight,THREE.RGBAFormat,THREE.FloatType);
+  // Reuse one texture across facades, rooftop props, signage and their shadow
+  // casters. Only damaged instances need the secondary rows.
+  const stride=textureWidth*textureHeight*4;
+  const data=new Float32Array(stride*5);
+  const texture=new THREE.DataTexture(data,textureWidth,textureHeight*5,THREE.RGBAFormat,THREE.FloatType);
   texture.needsUpdate=true;
   const coverage=new Uint8Array(textureWidth*textureHeight);
   const occlusion=new THREE.DataTexture(coverage,textureWidth,textureHeight,THREE.RedFormat,THREE.UnsignedByteType);
@@ -87,11 +94,20 @@ export function createTokyoDamageLook(streetHeat){
     revision=damage.revision;
     if(generation!==damage.generation){data.fill(0);generation=damage.generation;}
     for(const state of damage.buildings.values()){
-      const offset=state.building.id*4;
+      const b=state.building,offset=b.id*4;
       data[offset]=state.integrity===0?1:.94*Math.sqrt(1-state.integrity/100);
       data[offset+1]=state.collapsedAt;
       data[offset+2]=state.scale;
       data[offset+3]=state.status==="collapsed"?(state.fallSide>0?2:state.fallSide<0?3:1):0;
+      if(!isCityBuilding(b))continue;
+      for(let i=0;i<2;i++){
+        const j=offset+stride*(1+i),hit=state.breaches?.[i];
+        if(!hit){data[j+3]=0;continue;}
+        data[j]=hit.x;data[j+1]=hit.y;data[j+2]=-hit.z;data[j+3]=hit.radius;
+      }
+      const k=offset+3*stride;
+      data[k]=b.x;data[k+1]=-b.z;data[k+2]=b.h;
+      data[k+stride]=state.fallX??0;data[k+stride+1]=-(state.fallZ??0);
     }
     uniforms.cityHasDamage.value=damage.buildings.size>0;
     texture.needsUpdate=true;
@@ -103,6 +119,9 @@ export function createTokyoDamageLook(streetHeat){
       compile.call(material,shader,renderer);
       Object.assign(shader.uniforms,uniforms);
       shader.vertexShader=`
+        ${kind==="wall"||kind==="wallDepth"?"#define CITY_FLOORS":""}
+        ${breachVaryings}
+        const int cityRows=${textureHeight};
         attribute float cityBuilding;
         uniform sampler2D cityDamage,cityOcclusion;
         uniform bool cityHasDamage,cityHasOcclusion;
@@ -113,18 +132,15 @@ export function createTokyoDamageLook(streetHeat){
         `+shader.vertexShader;
       shader.vertexShader=shader.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
         vec4 cityState=vec4(0.);
+        ivec2 cityAddress=ivec2(0);
         cityCoverage=0.;
         if((cityHasDamage||cityHasOcclusion)&&cityBuilding>=0.){
-          vec2 cell=vec2(mod(cityBuilding,${textureWidth.toFixed(1)}),floor(cityBuilding/${textureWidth.toFixed(1)}));
-          vec2 cityKey=(cell+.5)/vec2(${textureWidth.toFixed(1)},${textureHeight.toFixed(1)});
-          if(cityHasDamage)cityState=texture2D(cityDamage,cityKey);
-          if(cityHasOcclusion)cityCoverage=texture2D(cityOcclusion,cityKey).r;
+          cityAddress=ivec2(int(cityBuilding)%${textureWidth},int(cityBuilding)/${textureWidth});
+          if(cityHasDamage)cityState=texelFetch(cityDamage,cityAddress,0);
+          if(cityHasOcclusion)cityCoverage=texelFetch(cityOcclusion,cityAddress,0).r;
         }
         float cityCollapsed=step(.5,cityState.w);
         float cityFallAge=cityDamageClock-cityState.y;
-        float citySquash=mix(1.,cityState.z,cityCollapsed*smoothstep(0.,${TOKYO_COLLAPSE_TIME},cityFallAge));
-        float cityLean=step(1.5,cityState.w)*(cityState.w<2.5?1.:-1.)*
-          smoothstep(0.,.42,cityFallAge)*(1.-smoothstep(.54,${TOKYO_COLLAPSE_TIME},cityFallAge));
         cityWound=vec3(cityState.x,cityBuilding,cityCollapsed);
         vec4 cityLocal=vec4(position,1.);
         cityFixture=0.;
@@ -132,18 +148,18 @@ export function createTokyoDamageLook(streetHeat){
           cityLocal=instanceMatrix*cityLocal;
           cityFixture=dot(instanceMatrix[3].xyz,vec3(.097,.189,.103));
         #endif
-        cityBrick=cityLocal.xyz;`);
+        cityBrick=cityLocal.xyz;
+        ${collapseVertex}`);
       for(const [chunk,position,basis] of [["project_vertex","mvPosition","modelViewMatrix"],["worldpos_vertex","worldPosition","modelMatrix"]]){
         const adjusted=THREE.ShaderChunk[chunk].replace(
           `${position} = ${basis} * ${position};`,
-          `{float cityHeight=max(0.,${position}.y-${grade.toFixed(1)});
-           ${position}.x+=cityLean*cityHeight*(.05+.085*smoothstep(43.,89.,cityHeight));}
-           ${position}.y=${grade.toFixed(1)}+(${position}.y-${grade.toFixed(1)})*citySquash;
+          `${position}.xyz+=cityOffset;
            ${position} = ${basis} * ${position};`);
         shader.vertexShader=shader.vertexShader.replace(`#include <${chunk}>`,adjusted);
       }
-      if(kind==="depth")return;
-      shader.fragmentShader=`varying vec3 cityWound; varying vec3 cityBrick; varying float cityCoverage,cityFixture; uniform float cityDamageClock;
+      if(kind==="depth"||kind==="wallDepth")return;
+      shader.fragmentShader=`${breachVaryings}
+        varying vec3 cityWound; varying vec3 cityBrick; varying float cityCoverage,cityFixture; uniform float cityDamageClock;
         float cityNoise(vec3 p){
           p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
         }
@@ -155,8 +171,13 @@ export function createTokyoDamageLook(streetHeat){
           float high=mix(cityNoise(key+vec3(0.,1.,0.)),cityNoise(key+vec3(1.,1.,0.)),f.x);
           return mix(low,high,f.y);
         }
+        ${breachFunctions}
         `+shader.fragmentShader;
       shader.fragmentShader=shader.fragmentShader.replace("#include <clipping_planes_fragment>",`#include <clipping_planes_fragment>
+        ${kind==="glow"||kind==="structure"?`if(cityBreachA.w>0.){
+          float gap=min(breachDistance(cityBreachA),breachDistance(cityBreachB));
+          if(gap<1.65&&sqrt(gap)+tearEdge(vec2(cityBrick.x+cityBrick.z,cityBrick.y))<.99)discard;
+        }`:""}
         ${ghost?"if(cityCoverage<.003)discard;diffuseColor.a*=1.-cityCoverage;":"if(cityCoverage>.003)discard;"}`);
       const grime=`vec2 grimeUV=vec2(cityBrick.x*.82+cityBrick.z*.58,cityBrick.y);
         vec2 fineUV=grimeUV*vec2(.52,.34);`;
@@ -164,7 +185,8 @@ export function createTokyoDamageLook(streetHeat){
         float cityFlicker=step(.45,cityNoise(vec3(floor(cityDamageClock*(7.+cityRoom*10.)),cityRoom*84.,cityWound.y)));
         float cityDamagePower=mix(.06,.69,step(.69,cityRoom)*cityFlicker+
           step(.51,cityRoom)*(1.-step(.69,cityRoom)));
-        float cityPower=(1.-cityWound.z)*mix(1.,cityDamagePower,smoothstep(.08,.65,cityWound.x));`;
+        float cityFailure=cityPhase>=0.?smoothstep(.05,.46,cityPhase):cityWound.z;
+        float cityPower=(1.-cityFailure)*mix(1.,cityDamagePower,smoothstep(.08,.65,cityWound.x));`;
       if(kind==="wall"){
         shader.fragmentShader="uniform sampler2D streetHeat;\n"+shader.fragmentShader;
         shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",`
@@ -174,10 +196,11 @@ export function createTokyoDamageLook(streetHeat){
             ${fade}
             float soot=cityGrime(grimeUV*vec2(.16,.094));
             float fractures=mix(cityGrime(fineUV),.5,smoothstep(.46,1.24,footprint));
-            vec3 charred=vec3(.008,.006,.007)*fractures;
+            vec3 charred=vec3(.023,.019,.023)*fractures;
             vec3 unlit=max(vec3(0.),outgoingLight-totalEmissiveRadiance);
-            outgoingLight=mix(unlit,charred,cityWound.x*mix(.65,.96,soot))+
+            outgoingLight=mix(unlit,charred,cityWound.x*mix(.49,.85,soot))+
               totalEmissiveRadiance*cityPower;
+            ${fractureWall}
           }
           vec2 fireUV=(vec2(cityBrick.x,-cityBrick.z)/${streetFireStep.toFixed(1)}+${(streetHeatSize*.5+.5).toFixed(1)})/${streetHeatSize.toFixed(1)};
           float heat=texture2D(streetHeat,fireUV).r;
@@ -192,6 +215,11 @@ export function createTokyoDamageLook(streetHeat){
               vec3(1.68,.56,.095)*glassStreak);
           }
           #include <opaque_fragment>`);
+      }else if(kind==="frame"){
+        shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",`
+          float ash=cityGrime(cityBrick.xy*.73+cityBrick.zy*.41);
+          outgoingLight=outgoingLight*(.44+.52*ash)+vec3(.14,.027,.009)*ash;
+          #include <opaque_fragment>`);
       }else{
         shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",`
           if(cityWound.x>0.){
@@ -204,7 +232,9 @@ export function createTokyoDamageLook(streetHeat){
     };
   }
   const depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+  const wallDepth=depth.clone();
   materialDamage(depth,"depth");
+  materialDamage(wallDepth,"wallDepth");
   function register(source,kind,root,baseMaterial){
     const material=baseMaterial.clone();
     material.onBeforeCompile=baseMaterial.onBeforeCompile;
@@ -261,7 +291,7 @@ export function createTokyoDamageLook(streetHeat){
     root.add(ghost);
     overlays.push({source,ghost,select});
   }
-  return {update,updateView,materialDamage,register,depth};
+  return {update,updateView,materialDamage,register,depth,wallDepth};
 }
 
 function spriteBatch(root,capacity,kind){
@@ -407,6 +437,8 @@ function submitSprites({mesh,offsets,styles},count,time){
 
 export function createTokyoFire(root){
   const random=cityRandom(92832);
+  const wreckage=createTokyoWreckage(root,maxRuins);
+  const fractureFx=createTokyoFractureFx(root);
   const flame=pool(flameCapacity),smoke=pool(smokeCapacity),sparks=pool(sparkCapacity),chips=pool(concreteCapacity);
   const plume=[{pool:smoke,...spriteBatch(root,smokeCapacity,"smoke")},
     {pool:flame,...spriteBatch(root,flameCapacity,"flame")},{pool:sparks,...spriteBatch(root,sparkCapacity,"sparks")}];
@@ -445,7 +477,7 @@ export function createTokyoFire(root){
   }
   function burst(state,time){
     const {building:b,point,status}=state,crash=status==="collapsed";
-    const [x,y,worldZ]=point,z=worldZ-TOKYO.z;
+    const {x,y,z}=isCityBuilding(b)?facadeImpact(state):{x:point[0],y:point[1],z:point[2]-TOKYO.z};
     if(crash)for(let i=flame.count-1;i>=0;i--){
       if(flame.items[i].owner===b.id)flame.remove(i);
     }
@@ -467,11 +499,13 @@ export function createTokyoFire(root){
   }
   function emit(state,t){
     const b=state.building,collapsed=state.status==="collapsed";
-    const atRoof=random()<.50,dx=(random()-.5)*b.w*(collapsed?.76:.28),dz=(random()-.5)*b.d*(collapsed?.76:.28);
-    const x=(atRoof||collapsed?b.x:state.point[0])+dx,z=(atRoof||collapsed?b.z:state.point[2]-TOKYO.z)+dz;
+    const hole=state.breaches?.[0];
+    const atRoof=random()<(hole?.16:.50),dx=(random()-.5)*b.w*(collapsed?.76:.28),dz=(random()-.5)*b.d*(collapsed?.76:.28);
+    const x=(atRoof||collapsed?b.x:hole?hole.x+hole.nx*3:state.point[0])+dx;
+    const z=(atRoof||collapsed?b.z:hole?hole.z+hole.nz*3:state.point[2]-TOKYO.z)+dz;
     const rise=structureRise(b);
     const y=collapsed?grade+Math.max(3,rise*tokyoRuinScale(state,t)*(.57+random()*.48)):
-      atRoof?grade+rise*.98:Math.max(grade+3,state.point[1]+random()*4);
+      atRoof?grade+rise*.98:Math.max(grade+3,(hole?.y??state.point[1])+random()*4);
     const fire=flame.count;
     particle(flame,x,y,z,random()*2.6-1.3,8+random()*7,random()*2.8-1.4,t,.60+random()*.52,7+random()*9);
     if(flame.count>fire){
@@ -509,17 +543,20 @@ export function createTokyoFire(root){
       const b=state.building,age=time-state.collapsedAt;
       if(age<.62)continue;
       const progress=Math.min(1,(age-.62)*2.2),top=structureRise(b)*state.scale;
+      const building=isCityBuilding(b);
       for(let j=0;j<13;j++){
         const a=j*2.39996+b.id,v=.34+.22*Math.sin(j*7.06+b.id),remnant=j<5;
         const size=(remnant?top*.79:3.8+7.3*v)*progress;
-        const x=b.x+Math.cos(a)*b.w*(remnant?.38:v),z=b.z+Math.sin(a)*b.d*(remnant?.36:v);
-        stone(ruins,count++,x,grade+(remnant?top*.71:size*.31),z,size*(remnant?1.6:1.14),size*(remnant?1.47:.70),size,
+        const radius=building?(remnant?.47:.44+.25*v):v;
+        const x=b.x+Math.cos(a)*b.w*(!building&&remnant?.38:radius),z=b.z+Math.sin(a)*b.d*(!building&&remnant?.36:radius);
+        stone(ruins,count++,x,grade+(remnant?top*(building?.48:.71):size*.31),z,size*(remnant?1.6:1.14),size*(remnant?1.47:.70),size,
           Math.sin(a)*.42,a,Math.cos(a)*.50,rubbleColors[j%5]);
       }
     }
     finish(ruins,count);
   }
-  function drawSprites({pool:active,mesh,offsets,styles},time){
+  function drawSprites(batch,time){
+    const {pool:active,offsets,styles}=batch;
     const isSmoke=active===smoke,isSpark=active===sparks;
     let count=0;
     for(let i=0;i<active.count;){
@@ -536,8 +573,7 @@ export function createTokyoFire(root){
         isSmoke?1.18:isSpark?2.8:1.95,t);
       i++;
     }
-    mesh.count=count;mesh.visible=count>0;
-    if(count){offsets.needsUpdate=true;styles.needsUpdate=true;}
+    submitSprites(batch,count,time);
   }
   function drawBuildingFires(damage,time,camera,lookTime){
     const eyeX=camera.position.x,eyeZ=-camera.position.z-TOKYO.z;
@@ -554,24 +590,32 @@ export function createTokyoFire(root){
       const width=Math.max(32,span*(wreck?1.14:1.03))*heat;
       const height=Math.min(192,37+span*(.73+.18*seed))*(.60+.40*heat);
       const rootHeight=roof-Math.min(8,Math.max(0,roof-grade-1))*(1-sink);
-      fireSheets.offsets.setXYZW(sheets,b.x,rootHeight+height*.43,-b.z,width);
-      fireSheets.styles.setXYZW(sheets++,heat,0,height/width,seed);
+      const hole=fire.breaches?.[0],local=hole&&!wreck&&!fire.atomicFire;
+      const age=wreck?(time-fire.collapsedAt)/TOKYO_COLLAPSE_TIME:0;
+      const drift=wreck?smooth(.065,.57,age)*(1-smooth(.73,1,age))*Math.min(b.h*.31,50):0;
+      const cx=b.x+drift*(fire.fallX??0),cz=b.z+drift*(fire.fallZ??0);
+      const spread=local?.21+.31*smooth(0,5,time-fire.fireAt):
+        wreck&&hole?.37+.63*smooth(.25,1.05,age):1;
+      fireSheets.offsets.setXYZW(sheets,cx,rootHeight+height*.39*spread,-cz,width*spread);
+      fireSheets.styles.setXYZW(sheets++,heat*(local?.67:1),0,height/width,seed);
       if(near){
         const [px,py,pz]=fire.point;
         const facing=Math.min(b.w,b.d)*.19/Math.max(distance,1);
         const dz=pz-TOKYO.z-b.z;
-        const x=wreck?b.x+(px-b.x)*.35+(eyeX-b.x)*facing:px+(px-b.x)*.043;
-        const z=wreck?b.z+dz*.35+(eyeZ-b.z)*facing:pz-TOKYO.z+dz*.043;
-        const y=wreck?rootHeight:Math.min(py,roof-2);
-        fireSheets.offsets.setXYZW(sheets,x,y+height*.32,-z,width*.72);
-        fireSheets.styles.setXYZW(sheets++,heat*.86,0,height*.88/width,(seed+.39)%1);
-        fireBeds.offsets.setXYZW(beds,b.x,roof+.52,-b.z,b.w*heat*1.24);
+        const x=wreck?cx+(px-b.x)*.35+(eyeX-b.x)*facing:hole?hole.x+hole.nx*4:px+(px-b.x)*.043;
+        const z=wreck?cz+dz*.35+(eyeZ-b.z)*facing:hole?hole.z+hole.nz*4:pz-TOKYO.z+dz*.043;
+        const y=wreck?rootHeight:Math.min(hole?.y??py,roof-2);
+        const flameWidth=local?hole.radius*1.43:width*.72*spread;
+        const flameHeight=local?hole.radius*2.03:height*.64*spread;
+        fireSheets.offsets.setXYZW(sheets,x,y+flameHeight*(local?.29:.44),-z,flameWidth);
+        fireSheets.styles.setXYZW(sheets++,heat*(local?.58:.86),0,flameHeight/flameWidth,(seed+.39)%1);
+        fireBeds.offsets.setXYZW(beds,cx,roof+.52,-cz,b.w*heat*1.24*spread);
         fireBeds.styles.setXYZW(beds++,heat,0,b.d/b.w,seed);
       }
       for(let i=0;i<2;i++){
         const age=(lookTime*.145+i*.5+seed)%1;
         const rise=height*.60+age*252,shift=age*age;
-        fireSmoke.offsets.setXYZW(columns,b.x+(i-.5)*span*.37+76*shift,roof+rise,-b.z+46*shift,width*.51+age*119);
+        fireSmoke.offsets.setXYZW(columns,cx+(i-.5)*span*.37+76*shift,roof+rise,-cz+46*shift,width*.51+age*119);
         fireSmoke.styles.setXYZW(columns++,.89*heat*Math.sin(age*Math.PI),Math.sin(seed*11+i)*.26,1.55,age);
       }
     }
@@ -650,6 +694,8 @@ export function createTokyoFire(root){
       rubble=sorted.filter(e=>e.d<2090&&e.state.status==="collapsed").slice(0,maxRuins).map(e=>e.state);
       rubblePiles(time);
     }
+    wreckage.update(rubble,time,x,z);
+    fractureFx.update(damage,time,camera);
     if((emitters.length||streetCells.length)&&time>=nextFire){
       nextFire=time+.11;
       for(const state of emitters)emit(state,time);
@@ -669,5 +715,27 @@ export function createTokyoFire(root){
     drawStreetFires(time,camera,lookTime);
     debris(time);
   }
-  return {update,heatTexture,get skyline(){return skyline;}};
+  // The buffers are rebuilt every frame. Fade only foreground sheets crossing
+  // the fin close-up, without changing fire simulation or background brightness.
+  const sightLayers=[fireSheets,fireSmoke,streetFlame,streetHaze,streetSmoke,plume[0],plume[1]];
+  const viewPoint=new THREE.Vector3();
+  function clearFinView(camera,tip,weight){
+    const view=camera.matrixWorldInverse;
+    const depth=-viewPoint.set(tip[0],tip[1],-tip[2]).applyMatrix4(view).z;
+    if(depth<=0)return;
+    const fade=.985*smooth(.22,.82,weight);
+    for(const {mesh,offsets,styles} of sightLayers){
+      for(let i=0;i<mesh.count;i++){
+        viewPoint.fromBufferAttribute(offsets,i).add(root.position).applyMatrix4(view);
+        const foreground=smooth(-12,40,depth+viewPoint.z);
+        if(!foreground)continue;
+        const radius=offsets.getW(i)*.43;
+        const dx=Math.max(0,Math.abs(viewPoint.x)-radius);
+        const dy=Math.max(0,Math.abs(viewPoint.y)-radius*styles.getZ(i));
+        const overlap=1-smooth(.16,.55,Math.hypot(dx,dy)/Math.max(1,-viewPoint.z));
+        styles.setX(i,styles.getX(i)*(1-fade*foreground*overlap));
+      }
+    }
+  }
+  return {update,clearFinView,heatTexture,get skyline(){return skyline;}};
 }
