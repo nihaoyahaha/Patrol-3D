@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {clamp,smooth} from "./math.js";
 import {TOKYO,cityRandom} from "./tokyo-layout.js";
+import {createPavement,markCount} from "./tokyo-pavement.js";
 
 function patchMaterial(material,key,apply){
   const previous=material.onBeforeCompile,cacheKey=material.customProgramCacheKey();
@@ -88,28 +89,51 @@ function fissureTexture(){
   return texture;
 }
 
+// Scuffed asphalt in the direction of travel. Pale ridges sit beside the
+// dark grooves so they remain readable on both wet and unlit paving.
+function slideTexture(){
+  const canvas=document.createElement("canvas");canvas.width=canvas.height=256;
+  const ctx=canvas.getContext("2d"),random=cityRandom(1763);
+  for(let i=0;i<94;i++){
+    const x=28+200*random(),y=36+214*random(),w=.8+5*random();
+    const length=y*(.3+random()*.65);
+    ctx.fillStyle="#a28e8066";ctx.fillRect(x+w*.58,y-length,1.5,length);
+    ctx.fillStyle="#09090fc7";ctx.fillRect(x,y-length,w,length);
+  }
+  ctx.globalCompositeOperation="destination-in";
+  const edge=ctx.createRadialGradient(128,128,37,128,128,126);
+  edge.addColorStop(0,"#fff");edge.addColorStop(1,"#fff0");
+  ctx.fillStyle=edge;ctx.fillRect(0,0,256,256);
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  return texture;
+}
+
 function groundBatch(root,name,count,shadow){
   const shape=new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2);
-  const weight=new THREE.InstancedBufferAttribute(new Float32Array(count),1).setUsage(THREE.DynamicDrawUsage);
+  const weight=new THREE.InstancedBufferAttribute(new Float32Array(count*2),2).setUsage(THREE.DynamicDrawUsage);
   shape.setAttribute("contactWeight",weight);
   const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,
-    uniforms:shadow?{}:{cracks:{value:fissureTexture()}},
-    vertexShader:`attribute float contactWeight;varying float strength;varying vec2 v;
+    uniforms:shadow?{}:{cracks:{value:fissureTexture()},skid:{value:slideTexture()}},
+    vertexShader:`attribute vec2 contactWeight;varying vec2 style,v;
       void main(){
-        v=uv;strength=contactWeight;
+        v=uv;style=contactWeight;
         gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
       }`,
-    fragmentShader:`varying vec2 v; varying float strength;
-      ${shadow?"":"uniform sampler2D cracks;"}
+    fragmentShader:`varying vec2 v,style;
+      ${shadow?"":"uniform sampler2D cracks,skid;"}
       void main(){
-        ${shadow?`
         vec2 q=(v-.5)*2.;
         float d=dot(q,q);
-        float shape=exp(-d*3.9)*(1.-smoothstep(.47,1.,d));
-        gl_FragColor=vec4(.009,.012,.019,strength*shape);
+        ${shadow?`
+        float shape=(.64*exp(-d*2.62)+.36*(1.-smoothstep(.06,.56,d)))*(1.-smoothstep(.54,1.,d));
+        gl_FragColor=vec4(.0006,.0007,.0017,style.x*shape);
         `:`
-        vec4 paint=texture2D(cracks,v);
-        gl_FragColor=vec4(paint.rgb,paint.a*strength);
+        vec4 paint=style.y>.5?texture2D(skid,v):texture2D(cracks,v);
+        float dent=1.-smoothstep(.075,.32,d+.036*sin(q.x*21.)*cos(q.y*24.));
+        float alpha=paint.a+dent*.79*(1.-paint.a);
+        vec3 rgb=mix(vec3(.003,.003,.006),paint.rgb,paint.a/max(.001,alpha));
+        gl_FragColor=vec4(rgb,alpha*style.x);
         `}
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -117,18 +141,19 @@ function groundBatch(root,name,count,shadow){
   });
   const mesh=new THREE.InstancedMesh(shape,material,count);
   mesh.name=name;mesh.count=0;mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.renderOrder=shadow?7.5:7.8;root.add(mesh);
+  mesh.renderOrder=shadow?8.1:7.8;root.add(mesh);
   return {mesh,weight};
 }
 
 export function createTokyoFooting(root){
   const shadow=groundBatch(root,"Tokyo foot contact shadows",6,true);
-  const decals=groundBatch(root,"Tokyo impact fissures",14,false);
+  const decals=groundBatch(root,"Tokyo impact fissures",markCount,false);
+  const pavement=createPavement(root);
   const transform=new THREE.Object3D();
-  function write(batch,i,p,w,d,yaw,strength,lift){
+  function write(batch,i,p,w,d,yaw,strength,lift,slide=false){
     transform.position.set(p[0],p[1]+lift,TOKYO.z-p[2]);
     transform.rotation.y=-yaw;transform.scale.set(w,1,d);transform.updateMatrix();
-    batch.mesh.setMatrixAt(i,transform.matrix);batch.weight.setX(i,strength);
+    batch.mesh.setMatrixAt(i,transform.matrix);batch.weight.setXY(i,strength,slide?1:0);
   }
   function finish(batch,count){
     batch.mesh.count=count;
@@ -143,32 +168,30 @@ export function createTokyoFooting(root){
       if(floor<=0)return;
       const lift=clamp((p[1]-floor-clearance)/offset,0,1);
       if(lift>=1)return;
-      write(shadow,count++,[p[0],floor,p[2]],w*(1+lift*.22),d*(1+lift*.22),yaw,power*(1-lift)**2,.14);
+      write(shadow,count++,[p[0],floor,p[2]],w*(1+lift*.33),d*(1+lift*.33),yaw,power*(1-smooth(0,1,lift)),.24);
     }
     if(heroFeet.length){
-      const fallen=sim.giantDefeatFocus;
-      if(fallen)contact(fallen,64,97,sim.giant.yaw,.83,15,49,sim.giantGround);
-      else contact(sim.giant.p,51,58,sim.giant.yaw,.31,0,66,sim.giantGround);
-      for(const p of heroFeet)contact(p,24,41,sim.giant.yaw,.96,3.3,22,sim.giantGround);
+      const g=sim.giant,fallen=sim.giantDefeatFocus,launch=g.reaction?.launch;
+      if(fallen)contact(fallen,81,118,g.yaw,.89,15,49,sim.giantGround);
+      else if(launch){
+        const [x,y,z]=g.p,dir=launch.direction;
+        const grounded=smooth(launch.profile.landingAt-.16,launch.profile.landingAt,sim.time-g.reaction.at);
+        contact([x+dir[0]*9,y,z+dir[2]*9],68,98,g.yaw,.43+.42*grounded,0,86,sim.giantGround);
+      }else contact(g.p,88,76,g.yaw,.53,0,84,sim.giantGround);
+      for(const p of heroFeet)contact(p,33,52,g.yaw,.98,3.3,27,sim.giantGround);
     }
     if(sim.titanVisible){
       const t=sim.titan,fall=t.dead<0?0:smooth(.15,1.9,sim.time-t.dead);
-      contact(t.base,101,88,t.yaw,.44,0,89);
-      const poses=t.rig.list.filter(p=>/^foot(?:[LR])?$/.test(p.part));
-      for(const [i,foot] of t.feet.entries()){
-        const p=poses[i]?.p??foot.p,forward=poses[i]?.b.forward;
-        const anchor=forward?[p[0]+forward[0]*9,p[1],p[2]+forward[2]*9]:p;
-        contact(anchor,34,52,foot.yaw,.96*(1-fall),t.imported?13:4,24);
+      contact(t.base,148,122,t.yaw,.64,0,89);
+      for(const foot of t.feet){
+        const p=foot.p,yaw=foot.yaw;
+        const anchor=[p[0]+Math.sin(yaw)*9,p[1],p[2]+Math.cos(yaw)*9];
+        contact(anchor,58,81,yaw,.99*(1-fall),4,35);
       }
     }
     finish(shadow,count);
     count=0;
-    for(const mark of sim.streetCracks){
-      const age=sim.time-mark.t,fade=(1-smooth(9,20.8,age))*(.42+.54*mark.force);
-      if(fade<.014)continue;
-      const stretch=mark.force<.6?.65:.98;
-      write(decals,count++,mark.p,mark.radius*2*stretch,mark.radius*2,mark.heading,fade,0);
-    }
+    pavement(sim,(p,w,d,yaw,strength,slide)=>write(decals,count++,p,w,d,yaw,strength,0,slide));
     finish(decals,count);
   }
   return {update};

@@ -13,7 +13,7 @@ function fallDirection(state,source){
 
 const maxPending=48,maxPerTick=4,maxDepth=2;
 
-export function createTokyoDamage(onCollapse=()=>{}){
+export function createTokyoDamage(onCollapse=()=>{},disaster){
   const buildings=new Map(),events=[],pending=[];
   let revision=0,generation=0;
   function hitBuilding(building,point,power,time,burst=true,fallSide=0,source=null){
@@ -33,6 +33,7 @@ export function createTokyoDamage(onCollapse=()=>{}){
     }
     recordBreach(state,previous);
     buildings.set(id,state);
+    disaster?.damage(state,previous);
     if(burst||status==="collapsed"){
       events.push(state);
       if(events.length>48)events.shift();
@@ -98,12 +99,13 @@ export function createTokyoDamage(onCollapse=()=>{}){
     const point=[building.x,TOKYO.grade+building.h*.62,TOKYO.z+building.z];
     const state={building,status:"collapsed",integrity:0,point,hitAt:time,collapsedAt:time,scale:building.ruin/building.h,
       fireAt:time,chainDepth:0,fallSide:0,fallX:0,fallZ:1};
+    disaster?.damage(state,buildings.get(building.id));
     buildings.set(building.id,state);
     if(time>=0){events.push(state);if(events.length>48)events.shift();}
     revision++;
   }
-  return {buildings,events,strike,hitBuilding,igniteAtomic,scripted,settleFalls,
+  return {buildings,events,strike,hitBuilding,igniteAtomic,scripted,settleFalls,disaster,
     get revision(){return revision},get generation(){return generation},
-    resetRound(){buildings.clear();events.length=pending.length=0;generation++;revision++;}
+    resetRound(){buildings.clear();events.length=pending.length=0;disaster?.reset();generation++;revision++;}
   };
 }

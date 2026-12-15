@@ -10,10 +10,12 @@ import {createTokyoArcades} from "./tokyo-arcades.js";
 import {createExposedFloors} from "./tokyo-exposed-floors.js";
 import {createTokyoDamageLook,createTokyoFire} from "./tokyo-damage-effects.js";
 import {skylineFireLimit} from "./tokyo-street-fire.js";
+import {buildingHeat} from "./tokyo-fire-cycle.js";
 import {addTokyoHaze,createTokyoFooting} from "./tokyo-night-look.js";
 import {add,clamp,mul,smooth,sub} from "./math.js";
 import {carChassisClearance,tokyoCars} from "./tokyo-traffic.js";
 import {sweepLampCut} from "./tokyo-street-sweep.js";
+import {createStreetImpact} from "./tokyo-street-impact.js";
 
 function facadeMaterial(){
   const mat=new THREE.MeshStandardMaterial({metalness:.22,roughness:.53});
@@ -45,6 +47,7 @@ function facadeMaterial(){
       float gap=mix(.22,.055,office),sill=.22+.12*residential-.06*office;
       float glass=(1.-smoothstep(.5-gap-edge.x,.5-gap+edge.x,abs(f.x-.5)))
         *smoothstep(sill-edge.y,sill+edge.y,f.y)*(1.-smoothstep(.84-edge.y,.84+edge.y,f.y))*border*(1.-abs(face.y));
+      float glazing=glass;
       float story=suite(vec2(cell.y,address));
       float room=suite(vec2(floor(cell.x/mix(1.,2.4,office)),cell.y)+vec2(address,2.31*address)+round(face.xz)*9.);
       float distant=smoothstep(.37,1.49,max(deriv.x,deriv.y));
@@ -144,6 +147,7 @@ function landmarkMesh(parts){
       float bracing=smoothstep(.32,.46,abs(panel.x-.5));
       float machineDeck=smoothstep(.83,.90,panel.y);
       float maintenance=max(bracing*.58,machineDeck);
+      float glazing=pane*(1.-maintenance);
       float lit=mix(pane*step(.87-.40*floorLight,room)*step(.18,floorLight)*(1.-maintenance*.96),side*.109,distanceFade);
       vec3 light=mix(vec3(.44,.80,1.),vec3(1.,.64,.33),step(.81,floorLight));
       float slat=smoothstep(.625-fuzz.y,.765+fuzz.y,f.y);
@@ -295,12 +299,12 @@ function nightSky(){
   const up=new THREE.Vector3().crossVectors(direction,right);
   const mat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{
     city:{value:0},moonDirection:{value:direction},moonRight:{value:right},moonUp:{value:up},
-    fireClock:{value:0},fireDistricts:{value:Array.from({length:skylineFireLimit},()=>new THREE.Vector4())},
+    fireClock:{value:0},disaster:{value:0},fireDistricts:{value:Array.from({length:skylineFireLimit},()=>new THREE.Vector4())},
     fireLayers:{value:Array.from({length:skylineFireLimit},()=>new THREE.Vector3())}
   },
     vertexShader:`varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader:`varying vec3 direction;uniform float city;uniform vec3 moonDirection,moonRight,moonUp;
-      uniform float fireClock;
+      uniform float fireClock,disaster;
       uniform vec4 fireDistricts[${skylineFireLimit}];
       uniform vec3 fireLayers[${skylineFireLimit}];
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -350,6 +354,17 @@ function nightSky(){
           color=mix(color,vec3(.013,.008,.007),ash*.72);
           color+=vec3(1.17,.277,.032)*underglow+vec3(.54,.143,.035)*scatter;
         }
+        if(disaster>.01&&h<.67){
+          float ceiling=cloud*.7+.3*noise(p*1.4-vec2(.04,.018)*fireClock);
+          float bounce=disaster*city*(1.-smoothstep(.03,.67,h));
+          color=mix(color,vec3(.018,.008,.009),bounce*ceiling*.62);
+          color+=vec3(.143,.024,.005)*bounce*(.26+.85*ceiling);
+        }
+        // Advected smoke crosses the disc as fires grow beyond the skyline.
+        vec2 drift=p*1.27-vec2(.064,.02)*fireClock;
+        float driftMask=cloud*.32+noise(drift)*.44+noise(drift*2.4+2.7)*.24;
+        float veil=smoothstep(.33,.76,driftMask)*disaster*city*(1.-smoothstep(.18,.81,h));
+        color=mix(color,vec3(.035,.012,.015)+.14*color,.57*veil);
         float facing=max(0.,dot(d,moonDirection));
         color+=(vec3(.027,.047,.078)*pow(facing,240.)+vec3(.008,.012,.022)*pow(facing,47.))*(1.-ash*.63);
         if(facing>.991){
@@ -370,7 +385,7 @@ function nightSky(){
             textureDetail+=crater(q,vec2(.28,-.23),.058);
             vec3 moon=mix(vec3(.29,.34,.44),vec3(1.65,1.53,1.32),.33+.64*basin+textureDetail);
             moon*=.83+.17*shade;
-            color=mix(color,moon,disc*(1.-cloud*.065)*(1.-ash*.76));
+            color=mix(color,moon,disc*(1.-cloud*.065)*(1.-ash*.76)*(1.-.95*veil));
           }
         }
         gl_FragColor=vec4(color,1.);
@@ -826,16 +841,17 @@ export function createTokyoCity(scene){
       for(const side of [-1,1])paint(x+side*2.8,z,.29,76,0x77716c);
     }
   }
-  const sweepLamps=[];
+  const streetImpact=createStreetImpact({rods,metal,lights,haze});
   function lamp(x,z,y,side){
     const top=y+10.5;
+    // Elevated masts already follow their individual bridge spans.
+    const finish=owner<0?streetImpact.start("lamp",x,z,sweepLampCut(x,z,y)):null;
     beam(rods,[x,y,z],[x,top,z],.36,0x484852);
     beam(rods,[x,top-1,z],[x+side*3.6,top,z],.23,0x585963);
     box(metal,x+side*3.6,top+.18,z,1.8,.5,.91,0x535461);
-    const cut=sweepLampCut(x,z,y);
-    if(cut!==null)sweepLamps.push({light:lights.length,reflection:haze.length,at:cut});
     box(lights,x+side*3.6,top-.12,z,1.64,.21,.78,0xffc77b);
     box(haze,x+side*4.2,y+.048,z,25,1,29,0xa66c45);
+    finish?.();
   }
   for(const x of [-86,86])for(let z=-1217;z<=927;z+=68){
     if(junctions.some(c=>Math.abs(z-c)<32))continue;
@@ -844,10 +860,13 @@ export function createTokyoCity(scene){
   for(const x of [-75,75])for(let z=TOKYO.south+97;z<-1240;z+=103)lamp(x,z,grade,-Math.sign(x));
   for(const x of [-90,90])for(const z of junctions){
     const side=Math.sign(x);
+    const finish=streetImpact.start("signal",x,z-31);
     beam(rods,[x,grade,z-31],[x,grade+10,z-31],.38,0x565762);
     beam(rods,[x,grade+10,z-31],[x-side*13,grade+10,z-31],.29,0x444851);
     box(metal,x-side*13,grade+9.4,z-31,2.5,1.08,.55,0x333438);
     box(lights,x-side*12.2,grade+9.4,z-31.32,.54,.64,.24,z>0?0x54c69c:0xff3f3f);
+    box(haze,x-side*12.2,grade+.067,z-31,7,1,14,z>0?0x226d66:0x913730);
+    finish();
     box(metal,x+side*3,grade+.85,z+34,3.6,1.7,1.2,0x50515d);
     for(let j=0;j<9;j++){
       const corner=z+44+j*2.5;
@@ -862,18 +881,22 @@ export function createTokyoCity(scene){
     for(let d=-62;d<=62;d+=22)box(rods,x-7,grade+.75,z+d,.27,1.5,.27,0x646168);
   }
   const streets=createTokyoStreets({batch,box,concrete,metal,lights,markings,haze,
-    contacts:buildingContact,junctions});
+    contacts:buildingContact,junctions,streetImpact});
   // Small pools of warm light mark arterials in the wider city, without per-lamp light objects.
   for(const [left,right,near,far] of TOKYO_DISTRICTS.slice(0,4)){
     const routes=[left+17,left+(right-left)*.43,right-21];
     for(const x of routes)for(let z=near+30;z<far-27;z+=66){
       if(x===left+17&&left===TOKYO.waterfront&&Math.abs(z-TOKYO.bridge.z)<41)continue;
+      const finish=streetImpact.start("pool",x,z);
       box(lights,x,grade+9,z,1.1,.39,1.34,0xffac65);
       box(haze,x,grade+.048,z,21,1,53,0xc58254);
+      finish();
     }
     for(const z of [near+20,far-17])for(let x=left+41;x<right-20;x+=80){
+      const finish=streetImpact.start("pool",x,z);
       box(lights,x,grade+9,z,1.37,.34,1.1,0xffad72);
       box(haze,x,grade+.048,z,59,1,24,0xb6714d);
+      finish();
     }
   }
 
@@ -1110,9 +1133,9 @@ export function createTokyoCity(scene){
   masonry("Tokyo chamfered tower sections",prism,windows,towerSections);
   batch("Tokyo raised roof edges",prism,new THREE.MeshStandardMaterial({metalness:.33,roughness:.56}),towerTrim,true,"structure");
   batch("Tokyo concrete and sidewalks",boxShape,new THREE.MeshStandardMaterial({roughness:.77,metalness:.12}),concrete,true,"structure");
-  batch("Tokyo street furniture",boxShape,new THREE.MeshStandardMaterial({metalness:.42,roughness:.47}),metal,false,"structure");
+  const furniture=batch("Tokyo street furniture",boxShape,new THREE.MeshStandardMaterial({metalness:.42,roughness:.47}),metal,false,"structure");
   batch("Tokyo roadway paint",floorShape,new THREE.MeshStandardMaterial({roughness:.63,metalness:.10}),markings,false,"structure");
-  batch("Tokyo tower and lamp structure",rodShape,new THREE.MeshStandardMaterial({roughness:.53,metalness:.30}),rods,false,"structure");
+  const masts=batch("Tokyo tower and lamp structure",rodShape,new THREE.MeshStandardMaterial({roughness:.53,metalness:.30}),rods,false,"structure");
   const lightFixtures=batch("Tokyo architectural lighting",boxShape,emissive(1.67),lights,false,"glow");
   const beaconMaterial=emissive(2.3);
   batch("Tokyo Bay navigation beacons",boxShape,beaconMaterial,seaBeacons);
@@ -1130,25 +1153,14 @@ export function createTokyoCity(scene){
   const glowMaterial=new THREE.MeshBasicMaterial({map:roadGlow(),transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:.62});
   const reflections=batch("Tokyo wet road reflections",floorShape,glowMaterial,haze,false,"glow");
   reflections.renderOrder=6;
-  let streetLightProgress=-1;
-  function updateSweepLamps(sim){
-    const progress=sim.streetSweep?.progress??-1;
-    if(progress===streetLightProgress)return;
-    streetLightProgress=progress;
-    for(const lamp of sweepLamps){
-      const passed=progress-lamp.at;
-      const flicker=(Math.sin(sim.time*108+lamp.at*21)*.5+.5)*(1-smooth(.014,.119,passed));
-      const power=1-smooth(-.012,.064,passed)*(.955-.34*flicker);
-      lightFixtures.setColorAt(lamp.light,col.set(lights[lamp.light].color).multiplyScalar(power));
-      reflections.setColorAt(lamp.reflection,col.set(haze[lamp.reflection].color).multiplyScalar(power));
-    }
-    lightFixtures.instanceColor.needsUpdate=reflections.instanceColor.needsUpdate=true;
-  }
+  const updateSweepLamps=streetImpact.update;
   const pavementGlow=new THREE.MeshBasicMaterial({map:roadGlow(true),transparent:true,depthWrite:false,
     blending:THREE.AdditiveBlending,opacity:.91,color:new THREE.Color(1.17,1.17,1.17)});
   batch("Tokyo neon puddle reflections",floorShape,pavementGlow,wetNeon,false,"glow").renderOrder=6;
-  batch("Tokyo building contact shadows",floorShape,new THREE.MeshBasicMaterial({map:glowMaterial.map,
-    transparent:true,depthWrite:false,opacity:.75}),buildingContact).renderOrder=5;
+  const contacts=batch("Tokyo building contact shadows",floorShape,new THREE.MeshBasicMaterial({map:glowMaterial.map,
+    transparent:true,depthWrite:false,opacity:.75}),buildingContact);
+  contacts.renderOrder=5;
+  streetImpact.bind({metal:furniture,rods:masts,lights:lightFixtures,haze:reflections,contacts});
   const count=tokyoCars.length;
   const traffic=new THREE.InstancedMesh(prism,new THREE.MeshStandardMaterial({metalness:.24,roughness:.39}),count);
   const glass=boxShape.clone(),vertices=glass.attributes.position;
@@ -1159,53 +1171,107 @@ export function createTokyoCity(scene){
   const cabins=new THREE.InstancedMesh(glass,new THREE.MeshStandardMaterial({metalness:.38,roughness:.29}),count);
   const wheels=new THREE.InstancedMesh(new THREE.CylinderGeometry(.5,.5,1,10).rotateZ(Math.PI/2),
     new THREE.MeshStandardMaterial({color:0x303642,roughness:.84}),count*4);
-  const lamps=new THREE.InstancedMesh(boxShape,emissive(3.55),count*4);
-  const tails=new THREE.InstancedMesh(floorShape,glowMaterial,count*2);
+  const responders=tokyoCars.filter(car=>car.service).length;
+  // Reserve the end of the existing light batches for roof bars and their
+  // road reflections. They never allocate point lights.
+  const lamps=new THREE.InstancedMesh(boxShape,emissive(4.6),count*4+responders*2);
+  const tails=new THREE.InstancedMesh(floorShape,glowMaterial.clone(),count*2+responders*2);
+  const equipment=new THREE.InstancedMesh(boxShape,new THREE.MeshStandardMaterial({roughness:.47}),responders*6);
   const debris=new THREE.InstancedMesh(prism,new THREE.MeshStandardMaterial({roughness:.97,metalness:.09}),count*2);
   const shadows=new THREE.InstancedMesh(floorShape,new THREE.MeshBasicMaterial({color:0x07060a,map:glowMaterial.map,
     transparent:true,depthWrite:false,opacity:.84,polygonOffset:true,polygonOffsetFactor:-1}),count);
-  const batches=[[traffic,"Tokyo traffic"],[cabins,"Tokyo traffic cabins"],[wheels,"Tokyo traffic wheels"],
-    [lamps,"Tokyo traffic lights"],[tails,"Tokyo traffic trails"],[debris,"Tokyo vehicle wreckage"],[shadows,"Tokyo vehicle shadows"]];
+  const batches=[[traffic,"Tokyo traffic",1],[cabins,"Tokyo traffic cabins",1],[wheels,"Tokyo traffic wheels",4],
+    [lamps,"Tokyo traffic lights",4],[tails,"Tokyo traffic trails",2],[debris,"Tokyo vehicle wreckage",2],
+    [shadows,"Tokyo vehicle shadows",1],[equipment,"Tokyo rescue fleet",0]];
   for(const [mesh,name] of batches){
     mesh.name=name;mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);root.add(mesh);
   }
   tails.renderOrder=7;shadows.renderOrder=5;
   const hiddenPart={x:0,y:-100,z:0,w:0,h:0,d:0};
   // Undefined = never drawn, null = driving, hiddenPart = closed span, or a wreck.
-  const carStates=[];
-  let lastTrafficTime=-1,lastWreckCount=-1;
+  const carStates=[],signals=[],rolling=new Set();
+  let lastTrafficTime=-1,lastWreckCount=-1,lastGeneration=-1;
   function trafficFrame(sim){
     const {time}=sim,{wrecks,frame,roadClosed}=sim.traffic;
-    if(lastTrafficTime===time&&lastWreckCount===wrecks.size)return;
-    lastTrafficTime=time;lastWreckCount=wrecks.size;
+    if(lastTrafficTime===time&&lastWreckCount===wrecks.size&&lastGeneration===sim.cityDamage.generation)return;
+    lastTrafficTime=time;lastWreckCount=wrecks.size;lastGeneration=sim.cityDamage.generation;
     const poses=frame(time);
-    let appearanceDirty=false;
-    tokyoCars.forEach(({id:i,sign,crosswise,truck,length,width,body,cabin,cabinLength,cabinShift,color})=>{
+    let appearanceDirty=false,lightDirty=false;
+    tokyoCars.forEach(({id:i,sign,crosswise,truck,length,width,body,cabin,cabinLength,cabinShift,color,service,slot})=>{
       const wreck=wrecks.get(i);
       const state=wreck??(roadClosed(poses[i])?hiddenPart:null);
       const changed=carStates[i]!==state;
-      if(state&&!changed)return;
+      if(state&&!changed&&!rolling.has(i))return;
       carStates[i]=state;
       appearanceDirty||=changed;
+      const at=wreck?.pose??poses[i],z=at.p[2]-TOKYO.z;
+      const blink=at.hazard&&(time*1.8+i*.119)%1<.50;
+      const redFirst=at.siren&&(time*3.7+i*.18)%1<.50;
+      const signal=(blink?1:0)+(at.braking?2:0)+(at.siren?(redFirst?4:8):0);
+      const refresh=changed||signals[i]!==signal;
+      lightDirty||=refresh;
+      signals[i]=signal;
+      if(state&&service){
+        for(let j=0;j<6;j++)write(equipment,slot*6+j,hiddenPart);
+        for(let j=0;j<2;j++){
+          write(lamps,count*4+slot*2+j,hiddenPart);
+          write(tails,count*2+slot*2+j,hiddenPart);
+        }
+      }
       if(state===hiddenPart){
-        for(const [mesh] of batches){
-          const stride=mesh.instanceMatrix.count/tokyoCars.length;
+        for(const [mesh,,stride] of batches){
           for(let j=0;j<stride;j++)write(mesh,i*stride+j,hiddenPart);
         }
         return;
       }
-      const {p:[x,y,worldZ],slope}=wreck?.pose??poses[i],z=worldZ-TOKYO.z;
+      const {p:[x,y],slope}=at;
       const rotation=crosswise?Math.PI/2:0,pitch=Math.atan(slope)*(crosswise?-1:1);
       const side=i%2?1:-1;
-      function part(along,across,height,w,h,d,color,lean=0,heading=0,pitchOffset=0){
+      const flip=wreck&&Math.abs(at.flip)>.5;
+      const phase=flip?clamp((time-wreck.t)/.82,0,1):0;
+      if(flip&&phase<1)rolling.add(i);else rolling.delete(i);
+      const roll=flip?-at.flip*(1.55*smooth(0,.90,phase)+Math.sin(phase*Math.PI*3)*.095):
+        wreck?0:at.shake*.105*Math.sin(time*26+i);
+      const lift=flip?width*.30*phase+3.4*Math.sin(Math.PI*phase):0;
+      function part(along,across,height,w,h,d,color,lean=0,heading=0,pitchOffset=0,lit=false){
+        if(roll&&height>.1){
+          const c=Math.cos(roll),s=Math.sin(roll),dy=height-.70;
+          height=.70+dy*c+across*s+lift;
+          across=across*c-dy*s;
+          lean+=roll;
+        }
         return {x:x+(crosswise?along:across),y:y+slope*along+height,z:z+(crosswise?across:along),
-          w,h,d,color:changed?color:undefined,rotation:rotation+heading,pitch:pitch+pitchOffset,roll:lean};
+          w,h,d,color:(lit?refresh:changed)?color:undefined,rotation:rotation+heading,pitch:pitch+pitchOffset,roll:lean};
       }
       write(traffic,i,part(0,0,body*.5+(wreck?.16:carChassisClearance),width,wreck?body*.72:body,length,
         wreck?0x514348:color,wreck?side*.14:0));
       write(cabins,i,part(cabinShift,wreck?side*.16:0,carChassisClearance+body+(wreck?.08:cabin*.5),
-        width*.87,wreck?cabin*.46:cabin,cabinLength,wreck?0x332d36:truck?color:0x435969,wreck?side*.27:0,wreck?.10:0));
+        width*.87,wreck?cabin*.46:cabin,cabinLength,wreck?0x332d36:service==="ambulance"?color:service?0x203049:truck?color:0x435969,wreck?side*.27:0,wreck?.10:0));
       write(shadows,i,part(0,0,.057,width*(wreck?2.25:1.46),1,length*(wreck?1.44:1.14),wreck?0x070306:0x1d1721));
+      if(service&&!wreck){
+        const fire=service==="fire",medic=service==="ambulance",roof=carChassisClearance+body+cabin;
+        const stripe=medic?0xf13429:fire?0xffdda7:0x132032;
+        const bar=fire?cabinShift:medic?sign*1.57:0;
+        for(let j=0;j<2;j++){
+          const side=j?1:-1,lit=at.siren&&Boolean(redFirst)===(j===0),tone=j?0x218eff:0xff1532;
+          write(lamps,count*4+slot*2+j,part(bar,side*.55,roof+.13,1,.33,.63,lit?tone:0x160f17,0,0,0,true));
+          write(tails,count*2+slot*2+j,lit?part(bar,side*2.15,.071,11,1,18,tone,0,0,0,true):hiddenPart);
+          write(equipment,slot*6+j,part(0,width*.5*side,body*.67+.26,.088,fire?.23:.44,length*.92,stripe));
+        }
+        if(fire){
+          write(equipment,slot*6+2,part(-sign*1.8,0,roof-.98,width*.92,1.42,6.56,0xc62d22));
+          for(let j=0;j<2;j++)write(equipment,slot*6+3+j,part(-sign*1.8,(j-.5)*1.2,roof-.16,.21,.35,6.29,0xdad4c9));
+        }else{
+          write(equipment,slot*6+2,part(0,0,roof-.04,width*.70,.14,cabinLength*.74,color));
+          if(medic){
+            write(equipment,slot*6+3,part(-sign,0,roof+.08,.56,.10,1.84,0xd32323));
+            write(equipment,slot*6+4,part(-sign,0,roof+.08,1.85,.11,.56,0xd32323));
+          }else{
+            for(let j=0;j<2;j++)write(equipment,slot*6+3+j,part((j-.5)*length*.89,0,.54,width,.39,.35,stripe));
+          }
+        }
+        write(equipment,slot*6+5,part(cabinShift+sign*cabinLength*.46,0,roof-cabin*.46,width*.68,cabin*.58,.19,0x21344d));
+      }
       for(let j=0;j<2;j++){
         const axle=(j===0?1:-1)*length*.32,tire=truck?1.17:.94;
         for(let l=0;l<2;l++){
@@ -1215,24 +1281,25 @@ export function createTokyoCity(scene){
         }
         if(changed)write(debris,i*2+j,wreck?part(j===0?length*.47:-length*.34,side*(j===0?1:-1)*width*.64,
           j===0?.49:.36,width*.67,.19,length*.23,j===0?0x51434a:0x435258,side*.32,side*(j===0?.48:-.32),j===0?-.32:.19):hiddenPart);
-        const front=j===0,dir=front?sign:-sign,hue=front?0xfff2db:0xff261e;
+        const front=j===0,dir=front?sign:-sign,hue=blink?0xffad10:front?0xfff2db:at.braking?0xff3a26:0xc91a18;
         for(let l=0;l<2;l++){
           write(lamps,i*4+j*2+l,wreck?hiddenPart:part(dir*length*.503,(l-.5)*width*.67,
-            carChassisClearance+body*.57,.63,.25,.31,hue));
+            carChassisClearance+body*.57,.63,blink||(!front&&at.braking)?.42:.25,.31,hue,0,0,0,true));
         }
         const trail=dir*(length*.5+(front?4.3:5.5));
-        write(tails,i*2+j,wreck?hiddenPart:part(trail,0,.057,front?5.24:3.41,1,front?17:16,front?0xffd9ac:0xf02c48));
+        write(tails,i*2+j,wreck?hiddenPart:part(trail,0,.057,front?5.24:at.braking?5.3:3.41,1,front?17:16,
+          blink?0xff9919:front?0xffd9ac:at.braking?0xff2239:0xbb1a2c,0,0,0,true));
       }
     });
     for(const [mesh] of batches){
       if(mesh!==debris||appearanceDirty)mesh.instanceMatrix.needsUpdate=true;
-      if(appearanceDirty&&mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+      if((appearanceDirty||lightDirty&&(mesh===lamps||mesh===tails))&&mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
     }
   }
   // The same small light pool illuminates actors, asphalt and nearby façades.
   const flashes=Array.from({length:3},()=>new THREE.PointLight(0xffffff,0,420,2));
   root.add(...flashes);
-  function illuminate(sim,camera){
+  function illuminate(sim,camera,lookTime){
     const events=[];
     for(const item of [sim.giant.beam,sim.breathBeam]){
       if(item)events.push({p:item.piercing?(item.contact??add(item.from,mul(sub(item.end,item.from),.06))):
@@ -1246,15 +1313,43 @@ export function createTokyoCity(scene){
       const e=sim.cityFlashes[i],k=1-smooth(.035,e.life,sim.time-e.t);
       if(k>0)events.unshift({p:e.p,color:e.color,power:e.power*k});
     }
+    // Use the remaining light slots for the strongest visible fire on each
+    // fighter. Light from a distant explosion must not mask a nearby flame.
+    const player=sim.giant.phase==="flight"?sim.flight.p:sim.giant.p;
+    const boss=sim.titan.base;
+    let first=null,second=null;
+    function bounceLight(p,other){
+      let best=null,score=.015,heat=0;
+      for(const state of fire.visibleFires){
+        if(other===state||state.fireAt>sim.time)continue;
+        const b=state.building;
+        const distance=Math.hypot(b.x-p[0],TOKYO.z+b.z-p[2]);
+        if(distance>395)continue;
+        const energy=buildingHeat(state,sim.time,sim.disaster.severity)*smooth(0,.58,sim.time-state.fireAt);
+        const weight=energy*(1-smooth(65,395,distance))/(1+distance*.006);
+        if(weight>score){best=state;score=weight;heat=energy;}
+      }
+      if(!best)return null;
+      const b=best.building,breach=best.status==="collapsed"?null:best.breaches?.[0];
+      const pulse=1+.13*Math.sin(lookTime*9+b.id)+.11*Math.cos(lookTime*17+b.id*3);
+      events.push({p:breach?[breach.x+breach.nx*12,breach.y+4,TOKYO.z+breach.z+breach.nz*12]:
+        [b.x,best.status==="collapsed"?36:b.h+10,TOKYO.z+b.z],color:0xff772d,
+        power:33500*heat*pulse*smooth(.015,.20,score)});
+      return best;
+    }
+    if(events.length<flashes.length)first=bounceLight(player,null);
+    if(events.length<flashes.length&&sim.titanVisible&&(!first||Math.hypot(player[0]-boss[0],player[2]-boss[2])>85))
+      second=bounceLight(boss,first);
     for(const [id,at] of sim.raidSites){
+      if(first?.building===TOKYO_RAID_SITES[id]||second?.building===TOKYO_RAID_SITES[id]||sim.time-at>=73)continue;
       const site=TOKYO_RAID_SITES[id],age=sim.time-at;
       events.push({p:[site.x,site.ruin+8,TOKYO.z+site.z],color:0xf87937,
         power:(8400+2550*Math.sin(sim.time*13+id)+1730*Math.cos(sim.time*24+id*3))*(1-smooth(44,73,age))});
     }
     const district=1-smooth(440,1060,Math.hypot(camera.position.x,camera.position.z+TOKYO.z));
     if(district>.001){
-      events.push({p:[-95,35,TOKYO.z-66],color:0xfb55a8,power:4600*district});
-      events.push({p:[111,42,TOKYO.z+105],color:0x78dafe,power:5200*district});
+      events.push({p:[-95,35,TOKYO.z-66],color:0xfb55a8,power:4600*district*sim.disaster.powerAt(-95,TOKYO.z-66,sim.time)});
+      events.push({p:[111,42,TOKYO.z+105],color:0x78dafe,power:5200*district*sim.disaster.powerAt(111,TOKYO.z+105,sim.time)});
     }
     for(let i=0;i<flashes.length;i++){
       const light=flashes[i],event=events[i];
@@ -1281,16 +1376,14 @@ export function createTokyoCity(scene){
     updateSweepLamps(sim);
     footing.update(sim,heroFeet);
     damageLook.update(sim.cityDamage,sim.time);
-    asphalt.update(sim.cityDamage);
-    damageLook.updateView(sim,camera,tracking);
+    asphalt.update(sim.cityDamage,sim.time);
+    damageLook.updateView(sim,camera,tracking,heroFeet);
     exposed.update(sim.cityDamage,sim.time,camera);
-    fire.update(sim.cityDamage,sim.time,camera,lookTime);
-    if(tracking==="dorsal"){
-      const tips=sim.titan.rig.finTips;
-      if(tips?.length)fire.clearFinView(camera,tips[Math.floor(tips.length/2)],sim.dorsalCamera.weight);
-    }
+    fire.update(sim,camera,lookTime,streetDetail);
+    if(tracking)fire.clearSight(camera,sim,tracking);
     const skyUniforms=sky.material.uniforms;
     skyUniforms.fireClock.value=lookTime;
+    skyUniforms.disaster.value=sim.disaster.severity;
     for(const [i,channel] of skyUniforms.fireDistricts.value.entries()){
       const source=fire.skyline[i];
       const layer=skyUniforms.fireLayers.value[i];
@@ -1301,7 +1394,7 @@ export function createTokyoCity(scene){
       layer.set(source.strength,clamp((86-camera.position.y)/Math.max(860,range),-.21,.11),
         .52*(1-smooth(30,430,range)));
     }
-    illuminate(sim,camera);
+    illuminate(sim,camera,lookTime);
   }
-  return {root,update,buildingCount:TOKYO_BLOCKS.length,trafficCount:tokyoCars.length,streets};
+  return {root,update,buildingCount:TOKYO_BLOCKS.length,trafficCount:tokyoCars.length,streets,heatSources:fire.heatSources};
 }

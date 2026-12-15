@@ -134,7 +134,7 @@ export function createTokyoFractureFx(root){
   const shards=particleBank(root,640,false),dust=particleBank(root,192,true);
   const lastHit=new Float64Array(TOKYO_STRUCTURE_COUNT);
   const random=cityRandom(183691),grade=TOKYO.grade;
-  let generation=-1,revision=-1,pressure=0,lastTime=0;
+  let generation=-1,revision=-1,pressure=0,lastTime=0,glassIndex=0;
   function piece(x,y,z,nx,nz,start,kind){
     const glass=kind===0,speed=glass?16+random()*43:8+random()*20;
     const lateral=(random()-.5)*speed*1.53,up=(random()-.21)*(glass?31:15);
@@ -193,7 +193,7 @@ export function createTokyoFractureFx(root){
   function update(damage,time,camera){
     if(damage.generation!==generation){
       generation=damage.generation;revision=-1;pressure=0;lastHit.fill(-Infinity);
-      shards.clear();dust.clear();
+      shards.clear();dust.clear();glassIndex=0;
     }
     pressure*=Math.exp(-Math.max(0,time-lastTime)*.8);
     lastTime=time;
@@ -212,6 +212,18 @@ export function createTokyoFractureFx(root){
         const density=Math.min(1,4/Math.max(1,pressure),1.36-d*.00092);
         burst(state,density);
         pressure+=state.status==="collapsed"?1:.44;
+      }
+    }
+    const glass=damage.disaster?.glass;
+    while(glass&&glassIndex<glass.length){
+      const window=glass[glassIndex++];
+      if(time-window.t>1.2||Math.hypot(camera.position.x-window.point[0],camera.position.z+window.point[2])>1050)continue;
+      const {x,y,z,nx,nz}=facadeImpact({...window,integrity:80});
+      const count=Math.ceil(24/(1+pressure*.04));
+      for(let j=0;j<count;j++){
+        const across=(random()-.5)*Math.min(window.building.d,window.building.w)*.63;
+        piece(x+nx*1.9-nz*across,Math.max(grade+2,y+(random()-.5)*31),z+nz*1.9+nx*across,
+          nx,nz,window.t+random()*.12,0);
       }
     }
     shards.update(time);dust.update(time);

@@ -1,6 +1,7 @@
 import {dorsalPlantTime} from "./titan-dorsal.js";
 import {distanceToSegment,smooth} from "./math.js";
 import {flightConfig} from "./flight-config.js";
+import {createDisasterAudio,streetPan} from "./tokyo-disaster-audio.js";
 
 const musicTracks={
   aircraft:new URL("../assets/music/future-gladiator.mp3",import.meta.url).href,
@@ -108,34 +109,46 @@ function musicCue(sim){
   return null;
 }
 
-function trafficLevel(sim,[x,y,z]){
+function streetSound(sim,[x,y,z]){
   const {traffic}=sim;
   const poses=traffic.frame(sim.time);
-  let density=0;
-  for(let i=0;i<poses.length&&density<3;i++){
+  let density=0,vehicle=null;
+  for(let i=0;i<poses.length;i++){
     const pose=poses[i];
     if(traffic.wrecks.has(i)||traffic.roadClosed(pose))continue;
     const [px,py,pz]=pose.p;
-    density+=1-smooth(95,680,Math.hypot(px-x,(py-y)*1.7,pz-z));
+    const distance=Math.hypot(px-x,(py-y)*1.7,pz-z);
+    if(distance>=680)continue;
+    density+=(1-smooth(95,680,distance))*(.18+.82*smooth(0,14,pose.speed));
+    const level=1-smooth(60,510,distance);
+    if(pose.siren&&level>(vehicle?.level??0))vehicle={pose,level};
   }
-  return .74*Math.min(1,density/3);
+  const grid=sim.disaster.powerAt(x,z,sim.time);
+  const trafficVolume=.74*Math.min(1,density/3)*(.42+.58*grid)*(1-.78*sim.disaster.severity);
+  return {trafficVolume,vehicle};
 }
 
-function fireLevel(sim,[x,y,z]){
+function fireSound(sim,[x,y,z],view){
   const distance=([px,py,pz])=>Math.hypot(px-x,(py-y)*1.25,pz-z);
-  let strength=0;
+  let strength=0,weight=0,pan=0;
+  function source(p,level){
+    if(level<=0)return;
+    strength=Math.max(strength,level);
+    weight+=level*level;
+    pan+=streetPan(view,...p)*level*level;
+  }
   for(const {fireAt,point} of sim.cityDamage.buildings.values()){
     if(fireAt==null)continue;
     const level=smooth(0,.55,sim.time-fireAt)*(1-smooth(50,515,distance(point)));
-    strength=Math.max(strength,level);
+    source(point,level);
   }
   for(const {pose,t} of sim.traffic.wrecks.values()){
     const age=sim.time-t;
     if(age>=8.5)continue;
     const level=smooth(.10,.55,age)*(1-smooth(3.8,8.5,age))*(1-smooth(45,320,distance(pose.p)));
-    strength=Math.max(strength,level);
+    source(pose.p,level);
   }
-  return .59*strength;
+  return {level:.59*strength,pan:.7*pan/Math.max(.01,weight)};
 }
 
 function oceanLevel(sim,[x,y,z]){
@@ -153,7 +166,7 @@ export function createAudio(music){
   let breathVoice=null,chargeVoice=null,roarVoice=null,roarIndex=0;
   let nextRoarAt=-Infinity,nextAmbientRoarAt=null;
   let windVoice=null,radarVoice=null,radarLatched=false,lastRadarLockAt=-Infinity;
-  let nextEnvironmentAt=-Infinity;
+  let nextEnvironmentAt=-Infinity,disasterAudio=null;
   let rackReleaseUntil=null;
   const titanStepIndex={titanLandStep:0,titanWaterStep:0};
   const effectBuffers=new Map(),playingEffects=new Set(),nextActionAt=new Map(),environmentLayers=new Map();
@@ -172,6 +185,7 @@ export function createAudio(music){
     effectsGain=audio.createGain();
     effectsGain.gain.value=effectsVolume;
     effectsGain.connect(masterLimiter);
+    disasterAudio=createDisasterAudio(audio,effectsGain);
     context=audio;
   }
   function loadEffect(url){
@@ -273,7 +287,7 @@ export function createAudio(music){
     layer.request=null;
     layer.media.pause();
   }
-  function setEnvironmentLevel(kind,level){
+  function setEnvironmentLevel(kind,level,pan=0){
     if(level<.006)level=0;
     let layer=environmentLayers.get(kind);
     if(!layer){
@@ -285,11 +299,14 @@ export function createAudio(music){
       media.src=url;
       gain.gain.value=0;
       context.createMediaElementSource(media).connect(gain);
-      gain.connect(effectsGain);
-      layer={media,gain,level:0,pauseAt:Infinity,request:null,blocked:false};
+      const stereo=kind==="fire"?context.createStereoPanner():null;
+      if(stereo)gain.connect(stereo).connect(effectsGain);
+      else gain.connect(effectsGain);
+      layer={media,gain,stereo,level:0,pauseAt:Infinity,request:null,blocked:false};
       environmentLayers.set(kind,layer);
     }
     const now=context.currentTime;
+    if(layer.stereo&&level)layer.stereo.pan.setTargetAtTime(pan,now,.16);
     if(level!==layer.level){
       layer.level=level;
       layer.gain.gain.setTargetAtTime(level,now,.24);
@@ -316,8 +333,18 @@ export function createAudio(music){
     const playing=advancing&&sim.flying&&!sim.failed&&!sim.won;
     const city=playing&&sim.tokyoActive;
     const observer=sim.giant.phase==="flight"?sim.flight.p:sim.giant.p;
-    setEnvironmentLevel("traffic",city?trafficLevel(sim,observer):0);
-    setEnvironmentLevel("fire",city?fireLevel(sim,observer):0);
+    if(city){
+      const view=sim.dorsalCamera?.view??sim.view;
+      const {trafficVolume,vehicle}=streetSound(sim,observer);
+      const fire=fireSound(sim,observer,view);
+      setEnvironmentLevel("traffic",trafficVolume);
+      setEnvironmentLevel("fire",fire.level,fire.pan);
+      disasterAudio.update(sim,view,observer,vehicle);
+    }else{
+      setEnvironmentLevel("traffic",0);
+      setEnvironmentLevel("fire",0);
+      disasterAudio.stop();
+    }
     setEnvironmentLevel("ocean",playing?oceanLevel(sim,observer):0);
   }
   function updateRadarLock(locked){
@@ -430,6 +457,7 @@ export function createAudio(music){
   }
   function stopEffects(){
     effectsRound++;
+    disasterAudio?.stop();
     for(const source of playingEffects)source.stop();
     playingEffects.clear();
     gunVoice=afterburnerVoice=breathVoice=chargeVoice=roarVoice=windVoice=radarVoice=null;

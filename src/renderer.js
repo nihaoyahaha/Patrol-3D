@@ -54,9 +54,11 @@ function postProcessing(renderer){
       color+=(texture2D(image,vUv+direction*3.23).rgb+texture2D(image,vUv-direction*3.23).rgb)*.070;
       gl_FragColor=vec4(color,1.);}`});
   const output=new THREE.ShaderMaterial({vertexShader:quadVertex,depthTest:false,depthWrite:false,
-    uniforms:{image:{value:hdr.texture},lights:{value:bright.texture},pixel:{value:new THREE.Vector2()},subpixel:{value:.76}},fragmentShader:`
+    uniforms:{image:{value:hdr.texture},lights:{value:bright.texture},pixel:{value:new THREE.Vector2()},subpixel:{value:.76},
+      heatZones:{value:Array.from({length:4},()=>new THREE.Vector4())},heatClock:{value:0},heatOn:{value:false}},fragmentShader:`
       uniform sampler2D image;uniform sampler2D lights;
       uniform vec2 pixel;uniform float subpixel;varying vec2 vUv;
+      uniform vec4 heatZones[4];uniform float heatClock;uniform bool heatOn;
       ${radiance}
       float luma(vec3 rgb){
         // Compress HDR for edge detection. The floor for saturated colors keeps blue and pink neon in the filter.
@@ -108,8 +110,22 @@ function postProcessing(renderer){
         return offset>.009?sceneColor(uv+normal*offset):center;
       }
       void main(){
-        vec3 color=filtered(vUv);
-        color+=cleanRadiance(texture2D(lights,vUv).rgb)*.22;
+        vec3 glare=cleanRadiance(texture2D(lights,vUv).rgb);
+        vec2 sampleUV=vUv;
+        if(heatOn){
+          float heat=0.;
+          for(int i=0;i<4;i++){
+            vec4 zone=heatZones[i];
+            vec2 d=(vUv-zone.xy)*vec2(pixel.y/pixel.x,1.)/max(.001,zone.z);
+            heat=max(heat,zone.w*(1.-smoothstep(.13,1.,dot(d,d))));
+          }
+          heat*=.18+.82*smoothstep(.04,.72,glare.r-max(glare.g,glare.b));
+          if(heat>.008){
+            float wave=sin(137.*vUv.y-heatClock*5.+sin(vUv.x*98.+heatClock*2.1));
+            sampleUV+=pixel*heat*vec2(wave+sin(317.*vUv.y-heatClock*6.4)*.58,.68*cos(vUv.x*123.+wave));
+          }
+        }
+        vec3 color=filtered(sampleUV)+glare*.22;
         float falloff=smoothstep(.27,.81,length((vUv-.5)*vec2(1.,.79)));
         color*=vec3(1.014,1.,.979)*(1.-falloff*.095);
         gl_FragColor=vec4(color,1.);
@@ -131,7 +147,13 @@ function postProcessing(renderer){
     output.uniforms.pixel.value.set(1/width,1/height);
     output.uniforms.subpixel.value=samples>0?.43:.76;
   }
-  function draw(scene,camera){
+  function draw(scene,camera,heatSources,time){
+    const uniforms=output.uniforms;
+    uniforms.heatOn.value=!!heatSources?.some(zone=>zone.w>0);
+    if(uniforms.heatOn.value){
+      uniforms.heatZones.value=heatSources;
+      uniforms.heatClock.value=time;
+    }
     renderer.setRenderTarget(hdr);renderer.render(scene,camera);
     pass(threshold,bright);
     blurMat.uniforms.image.value=bright.texture;blurMat.uniforms.direction.value.set(1.10/bright.width,0);
@@ -436,7 +458,7 @@ export async function createRenderer(canvas,field,progress){
     effects.update(sim,view,exterior,worldSize.y,hero.beamOrigin,hero.timerOrigin,hero.eyes,hero.crystal,hero.specialRig);
     positionShadow(sim);
     if(!night)reflect(camera,quality);
-    pipeline.draw(scene,camera);
+    pipeline.draw(scene,camera,night?tokyo.heatSources:null,lookTime);
   }
   return {render,resize,updateQuality,renderer,camera,scene,harbor,tokyo,get samples(){return pipeline.samples;},
     get quality(){return renderScale;},get renderSize(){return worldSize.toArray();},

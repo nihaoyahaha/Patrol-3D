@@ -49,14 +49,20 @@ function avenueLights(){
   const power=new THREE.DataTexture(values,width,2,THREE.RedFormat);
   power.minFilter=power.magFilter=THREE.LinearFilter;
   power.needsUpdate=true;
-  let revision=-1,generation=-1;
-  function update(damage){
-    if(damage.revision===revision&&generation===damage.generation)return;
+  const centers=new Map(sites.map(b=>[b.id,b]));
+  let revision=-1,generation=-1,refreshAt=-Infinity;
+  function update(damage,time){
+    const grid=damage.disaster;
+    if(damage.revision===revision&&generation===damage.generation&&
+      (!grid||time<refreshAt||refreshAt>grid.changedAt+2.82))return;
+    refreshAt=time+.085;
     revision=damage.revision;generation=damage.generation;
     let changed=false;
     for(const {id,start,end} of spans){
       const state=damage.buildings.get(id);
-      const level=state?Math.round(255*(state.integrity/100)**2):255;
+      const b=centers.get(id);
+      const feed=grid?.powerAt(b.x,b.z+TOKYO.z,time)??1;
+      const level=Math.round(255*feed*((state?.integrity??100)/100)**2);
       if(level!==values[start]){values.fill(level,start,end);changed=true;}
     }
     if(changed)power.needsUpdate=true;

@@ -1,5 +1,6 @@
 import {TOKYO,tokyoGround,tokyoRoof} from "./tokyo-layout.js";
 import {smooth} from "./math.js";
+import {burnRate} from "./tokyo-fire-cycle.js";
 
 export const streetFireStep=44;
 export const streetHeatSize=128;
@@ -87,12 +88,13 @@ export function createStreetFireField(){
     return near.slice(0,limit);
   }
 
-  function skyline(x,z,time){
+  function skyline(x,z,time,severity=1){
     const fronts=[];
     for(const {x:sumX,z:sumZ,energy,since} of districts.values()){
       const sourceX=sumX/energy,sourceZ=sumZ/energy;
       const distance=Math.hypot(sourceX-x,sourceZ-z);
-      const strength=(1-Math.exp(-energy*.25))*smooth(0,8,time-since)*(1-smooth(6600,9200,distance));
+      const strength=(1-Math.exp(-energy*.21))*smooth(0,8,time-since)*(1-smooth(6600,9200,distance))
+        *(.47+.53*severity);
       if(strength<=.005)continue;
       fronts.push({x:sourceX,z:sourceZ,radius:330+170*strength,strength,weight:strength/(1+distance*.00038)});
     }
@@ -100,11 +102,11 @@ export function createStreetFireField(){
     return fronts.slice(0,skylineFireLimit);
   }
 
-  function writeHeat(data,time){
+  function writeHeat(data,time,severity=1){
     data.fill(0);
     const half=streetHeatSize/2;
-    for(const {col,row,at,strength} of cells.values()){
-      const heat=strength*smooth(0,3.4,time-at);
+    for(const {col,row,at,strength,seed} of cells.values()){
+      const heat=strength*smooth(0,3.4,time-at)*burnRate(seed,time-at,severity);
       if(heat<.008)continue;
       for(let dz=-1;dz<=1;dz++){
         for(let dx=-1;dx<=1;dx++){

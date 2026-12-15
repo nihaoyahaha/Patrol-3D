@@ -126,7 +126,7 @@ function pavementMaterial(){
   return material;
 }
 
-export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haze,contacts,junctions}){
+export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haze,contacts,junctions,streetImpact}){
   const y=TOKYO.grade,random=cityRandom(22418);
   const paving=[],decals=[],detailed=[],standard=[],waterfront=[],shrubs=[];
   const floor=new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2);
@@ -140,6 +140,7 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
     const s=(3.35+random()*1.65)*scale,slender=.86+random()*.36;
     const grove=x<TOKYO.waterfront+54?waterfront:detail?detailed:standard;
     box(grove,x,ground,z,s*slender,s*(.94+random()*.15),s,pick(tint),random()*Math.PI*2);
+    grove.at(-1).shadowIndex=contacts.length;
     box(contacts,x,ground+.037,z,4+s*2.7,1,5+s*2.8,0x0a120d);
     treeCount++;
   }
@@ -267,6 +268,7 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
     for(const z of junctions){
       // The south side already has a mast. Complete the opposite signal bank.
       const signal=side*68,post=side*82.4,at=z+30.5;
+      const finish=streetImpact.start("signal",post,at);
       box(metal,post,y+5.12,at,.55,10.24,.55,0x748398);
       box(metal,side*74.5,y+9.97,at,16.8,.36,.45,0x768492);
       box(metal,signal,y+9,at,5.18,1.77,1.04,0x16212d);
@@ -280,6 +282,7 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
         }
       }
       box(haze,signal,y+.07,at,8,1,16,go?0x226d66:0x913730);
+      finish();
       // Flush tactile pads and low amber markers frame the crossings.
       for(const d of [-28,28]){
         const sidePath=side*83.25,zebra=z+d;
@@ -370,6 +373,9 @@ export function createTokyoStreets({batch,box,concrete,metal,lights,markings,haz
   canopies.computeBoundingSphere();
   const streetTrees=batch("Tokyo neighborhood trees",farTree,leaves,standard,true);
   const shoreTrees=batch("Tokyo promenade trees",farTree,leaves,waterfront,true);
+  streetImpact.trees(canopies,detailed);
+  streetImpact.trees(streetTrees,standard);
+  streetImpact.trees(shoreTrees,waterfront);
   const brush=new THREE.IcosahedronGeometry(.5,0);
   const hedgeMaterial=new THREE.MeshLambertMaterial();
   hedgeMaterial.onBeforeCompile=leaves.onBeforeCompile;
