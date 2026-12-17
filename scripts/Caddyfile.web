@@ -1,0 +1,18 @@
+{$PATROL_SITE:game.example.com} {
+	root * "{$PATROL_WEB_ROOT:D:/Websites/Patrol/dist-web}"
+
+	@entry path / /index.html
+	header @entry Cache-Control "no-cache"
+	@versioned path /static/*
+	header @versioned {
+		Cache-Control "public, max-age=31536000, immutable"
+		match status 200 206 304
+	}
+
+	@game_files path / /index.html /static/*
+	file_server @game_files {
+		precompressed gzip
+	}
+	@outside not path / /index.html /static/*
+	respond @outside 404
+}

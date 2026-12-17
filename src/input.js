@@ -1,17 +1,81 @@
 import {flightGunKey,flightKeyCodes,flightMissileKey} from "./flight-config.js";
 import {giantMoveKeyCodes} from "./giant.js";
 import {giantCombat} from "./giant-combat.js";
+import {clamp} from "./math.js";
 
 export function bindControls(stage,ui,sim,blocked=()=>false){
   const {input}=sim;
+  const shell=stage.closest(".shell");
+  const stick=ui["touch-stick"],knob=stick.querySelector("i");
   const touch=matchMedia("(pointer:coarse)");
   function detectTouch(){document.body.classList.toggle("touch-screen",touch.matches);}
   detectTouch();touch.addEventListener("change",detectTouch);
   const isButton=event=>Boolean(event.target.closest("button"));
+  const isTouch=event=>event.pointerType==="touch"||event.pointerType==="pen";
+  let originX=0,originY=0,stickRadius=56;
   function steer(x,y){
-    const r=stage.getBoundingClientRect();
-    input.x=Math.max(-1,Math.min(1,(x-r.left)/r.width*2-1));
-    input.y=Math.max(-1,Math.min(1,(y-r.top)/r.height*2-1));
+    const dx=x-originX,dy=y-originY;
+    const divisor=Math.max(stickRadius,Math.hypot(dx,dy));
+    input.x=dx/divisor;input.y=dy/divisor;
+    knob.style.transform=`translate(${input.x*stickRadius*.55}px,${input.y*stickRadius*.55}px)`;
+  }
+  function resetStick(){
+    input.pointer=null;input.x=input.y=0;
+    stick.hidden=true;
+  }
+  // Secondary touch pointers do not always produce a native click. Commit
+  // a weapon tap on release and keep native keyboard/mouse activation.
+  const cancelTaps=[];
+  function bindTap(button,action){
+    const touches=new Set();
+    let lastTouch=-Infinity;
+    function clear(id){
+      const held=touches.delete(id);
+      button.classList.toggle("active",touches.size>0);
+      return held;
+    }
+    button.addEventListener("pointerdown",event=>{
+      if(!isTouch(event)||button.disabled)return;
+      event.preventDefault();
+      lastTouch=performance.now();
+      button.setPointerCapture(event.pointerId);
+      touches.add(event.pointerId);
+      button.classList.add("active");
+    });
+    button.addEventListener("pointerup",event=>{
+      if(!clear(event.pointerId))return;
+      lastTouch=performance.now();
+      const hit=document.elementFromPoint(event.clientX,event.clientY);
+      if(button.contains(hit)&&!button.disabled&&!blocked())action();
+    });
+    for(const type of ["pointercancel","lostpointercapture"]){
+      button.addEventListener(type,event=>clear(event.pointerId));
+    }
+    button.addEventListener("click",event=>{
+      const touchClick=isTouch(event)||event.sourceCapabilities?.firesTouchEvents||
+        (!event.pointerType&&event.detail>0&&performance.now()-lastTouch<500);
+      if(!touchClick&&!blocked())action();
+    });
+    cancelTaps.push(()=>{
+      touches.clear();
+      button.classList.remove("active");
+    });
+  }
+  function bindHold(button,held,allowed,activate=()=>{}){
+    button.addEventListener("pointerdown",event=>{
+      if(event.button!==0||!allowed())return;
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      held.add(event.pointerId);
+      button.classList.add("active");
+      activate();
+    });
+    for(const type of ["pointerup","pointercancel","lostpointercapture"]){
+      button.addEventListener(type,event=>{
+        held.delete(event.pointerId);
+        button.classList.toggle("active",held.size>0);
+      });
+    }
   }
   const begin=()=>{if(!ui.start.disabled){sim.begin();ui.start.blur();}};
   const inFlight=()=>!blocked()&&sim.flying&&!sim.won&&sim.titan.dead<0&&sim.giant.phase==="flight";
@@ -22,43 +86,43 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
     button.addEventListener("click",()=>{sim.restart("giant");button.blur();});
   }
   ui["base-sortie"].addEventListener("click",()=>{sim.restart("base");ui["base-sortie"].blur();});
-  ui.view.addEventListener("click",event=>{sim.cycle();if(event.detail>0)ui.view.blur();});
+  bindTap(ui.view,sim.cycle);
   ui.again.addEventListener("click",()=>{sim.restart(sim.giantPractice?"giant":"base");ui.again.blur();});
   ui["quick-replay"].addEventListener("click",()=>{sim.restart(sim.giantPractice?"base":"combat");ui["quick-replay"].blur();});
-  ui.fire.addEventListener("click",fire);
+  bindTap(ui.fire,fire);
+  bindTap(ui["light-request"],sim.requestLight);
   const touchGun=ui["air-gun"];
   touchGun.addEventListener("click",event=>{if(event.detail===0&&!blocked())sim.fireGun();});
-  touchGun.addEventListener("pointerdown",event=>{
-    if(blocked()||!sim.canFireGun)return;
-    event.preventDefault();touchGun.setPointerCapture(event.pointerId);
-    input.gunPointers.add(event.pointerId);sim.fireGun();
-  });
-  ui["touch-kick"].addEventListener("click",sim.giantKick);
-  ui["touch-ground-kick"].addEventListener("click",sim.giantGroundKick);
-  ui["touch-throw"].addEventListener("click",sim.giantThrow);
+  bindHold(touchGun,input.gunPointers,()=>!blocked()&&sim.canFireGun,sim.fireGun);
+  bindHold(ui.boost,input.boosts,inFlight);
+  bindTap(ui["touch-kick"],sim.giantKick);
+  bindTap(ui["touch-ground-kick"],sim.giantGroundKick);
+  bindTap(ui["touch-throw"],sim.giantThrow);
+  shell.addEventListener("pointerdown",event=>{
+    if(isTouch(event))document.body.classList.add("touch-screen");
+  },true);
   stage.addEventListener("pointermove",event=>{
     if(canSteer()&&input.pointer===event.pointerId)steer(event.clientX,event.clientY);
   });
   stage.addEventListener("pointerdown",event=>{
-    if(event.pointerType!=="touch"||!canSteer()||isButton(event)||input.pointer!==null)return;
-    document.body.classList.add("touch-screen");
+    if(!isTouch(event)||!canSteer()||isButton(event)||input.pointer!==null)return;
+    event.preventDefault();
+    const rect=stage.getBoundingClientRect();
+    originX=event.clientX;originY=event.clientY;
+    stickRadius=clamp(Math.min(rect.width,rect.height)*.15,42,66);
+    const margin=stickRadius*.65;
+    stick.style.left=clamp(originX-rect.left,margin,Math.max(margin,rect.width-margin))+"px";
+    stick.style.top=clamp(originY-rect.top,margin,Math.max(margin,rect.height-margin))+"px";
+    stick.style.width=stick.style.height=margin*2+"px";
+    stick.hidden=false;
     input.pointer=event.pointerId;stage.setPointerCapture(event.pointerId);
     steer(event.clientX,event.clientY);
   });
   for(const type of ["pointerup","pointercancel","lostpointercapture"]){
     stage.addEventListener(type,event=>{
-      if(input.pointer===event.pointerId){input.pointer=null;input.x=0;input.y=0;}
+      if(input.pointer===event.pointerId)resetStick();
     });
-    ui.boost.addEventListener(type,event=>{
-      input.boosts.delete(event.pointerId);ui.boost.classList.toggle("active",input.boosts.size>0);
-    });
-    touchGun.addEventListener(type,event=>input.gunPointers.delete(event.pointerId));
   }
-  ui.boost.addEventListener("pointerdown",event=>{
-    if(!inFlight())return;
-    event.preventDefault();ui.boost.setPointerCapture(event.pointerId);
-    input.boosts.add(event.pointerId);ui.boost.classList.add("active");
-  });
   stage.addEventListener("mousedown",event=>{
     if(!canSteer()||isButton(event)||event.sourceCapabilities?.firesTouchEvents)return;
     if(sim.groundCombat)return;
@@ -69,9 +133,20 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
   window.addEventListener("mouseup",event=>{
     if(event.button===0)input.left=false;
   });
-  stage.addEventListener("contextmenu",event=>event.preventDefault());
-  function releaseControls(){sim.resetButtons();ui.boost.classList.remove("active");}
+  shell.addEventListener("contextmenu",event=>{
+    if(stage.contains(event.target)||document.body.classList.contains("touch-screen"))event.preventDefault();
+  });
+  shell.addEventListener("selectstart",event=>{
+    if(stage.contains(event.target)||document.body.classList.contains("touch-screen"))event.preventDefault();
+  });
+  function releaseControls(){
+    sim.resetButtons();resetStick();
+    ui.boost.classList.remove("active");
+    touchGun.classList.remove("active");
+    for(const cancel of cancelTaps)cancel();
+  }
   window.addEventListener("blur",releaseControls);
+  screen.orientation?.addEventListener("change",releaseControls);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseControls();});
   window.addEventListener("keyup",event=>input.keys.delete(event.code));
   window.addEventListener("keydown",event=>{

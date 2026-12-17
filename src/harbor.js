@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {assetUrl} from "./asset-url.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 
 // A footprint can reach across several bins. Keep the 20 m margin in the index
@@ -58,7 +59,7 @@ function steamPlumes(scene,outlets){
 }
 
 export async function loadHarbor(scene,renderer){
-  const {scene:root}=await new GLTFLoader().loadAsync(new URL("../assets/harbor.glb",import.meta.url).href);
+  const {scene:root}=await new GLTFLoader().loadAsync(assetUrl("harbor.glb"));
   const aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy());
   let envelopes,outlets=[];
   root.traverse(node=>{

@@ -27,7 +27,7 @@
     <canvas id="instruments" aria-hidden="true"></canvas>
     <div class="framing" aria-hidden="true"></div>
     <section id="intro" aria-labelledby="game-title">
-      <img class="intro-art" src="./assets/title-tokyo-bay.webp" alt="" fetchpriority="high" decoding="async">
+      <img class="intro-art" src="./assets/title-tokyo-bay.webp" alt="" fetchpriority="high" decoding="async" draggable="false">
       <div class="intro-layout">
         <div class="intro-copy">
           <p class="intro-location">东京湾<span aria-hidden="true"></span>TCP 总部</p>
@@ -94,6 +94,7 @@
       </div>
     </div>
     <div id="combat" hidden>
+      <div id="touch-stick" class="touch-stick" aria-hidden="true" hidden><i></i></div>
       <div id="touch" class="touch"><button id="boost">加力</button><button id="fire">导弹</button><button id="air-gun" title="长按向下扫射">机枪</button><button id="touch-kick" hidden>飞踢</button><button id="touch-ground-kick" hidden>踢击</button><button id="touch-throw" hidden title="投掷能量球">能量球</button><button id="touch-laser" hidden disabled>光线</button></div>
     </div>
     <section id="victory" hidden role="dialog" aria-modal="true" aria-labelledby="victory-title">
@@ -111,7 +112,7 @@
   <footer class="statusbar">
     <div class="controls" id="flight-controls"><span id="steering" title="↑ 拉升，↓ 俯冲，← / → 滚转转向"><kbd>↑ ↓ ← →</kbd><span id="steering-hint">滚转转向 · 升降</span></span><span><kbd>空格</kbd>长按加力</span><span><kbd>V</kbd>切换视角</span></div>
     <div class="controls" id="giant-controls" hidden><span><kbd>→</kbd>前进 <kbd>↑</kbd>左移 <kbd>↓</kbd>右移 <kbd>←</kbd>后退防御</span><span><kbd>↓ + ←</kbd>原地防御</span><span id="forward-roll-hint" title="快速按两次右方向键" hidden><kbd>→→</kbd>前滚翻</span><span><kbd>Z</kbd>连击</span><span><kbd>S</kbd>飞踢</span><span><kbd>A</kbd>踢击</span><span id="throw-hint" title="依次按 ↓、→、Z，或按住 ↓ 和 → 再按 Z" hidden><kbd>↓ → Z</kbd><span id="throw-state">能量球</span></span></div>
-    <div class="touch-hint" id="touch-hint">拖动操控 · 长按加力</div>
+    <div class="touch-hint" id="touch-hint">按住画面拖动 · 另一指操作武器</div>
     <div class="weapons">
       <button id="laser" class="weapon laser" title="按 E 发射哉佩利敖光线" hidden disabled><kbd>E</kbd><span id="laser-state">哉佩利敖光线</span><i></i></button>
       <div class="weapon ammunition" id="gun-hint" title="按住 A 键向下扫射"><kbd>A</kbd><span>向下扫射</span></div>

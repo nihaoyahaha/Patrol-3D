@@ -385,6 +385,7 @@ function spriteBatch(root,capacity,kind){
       ${curtain?"varying float fireVisibility;":""}
       void main(){
         v=uv*2.-1.;style=puffStyle;
+        if(style.x<.004){gl_Position=vec4(2.,2.,2.,1.);return;}
         float a=puffStyle.y;
         vec2 p=vec2(position.x,position.y*puffStyle.z)*puffCenter.w;
         ${curtain?`
@@ -707,7 +708,7 @@ export function createTokyoFire(root){
           fireBeds.styles.setXYZW(beds++,heat*crown,0,b.d/b.w,seed);
         }
       }
-      const layers=detail&&distance<1360?3:distance<2400?2:1;
+      const layers=detail&&distance<1360?3:distance<(detail?2400:850)?2:1;
       for(let i=0;i<layers;i++){
         const age=(lookTime*(.084+.018*seed)+i/layers+seed)%1;
         const rise=height*spread*.29+age*(local?169:335),wind=age*age;
@@ -742,7 +743,7 @@ export function createTokyoFire(root){
       streetFlame.offsets.setXYZW(layers,x,y+height*.41,-z,length);
       streetFlame.styles.setXYZW(layers++,heat*.94,bearing,height/length,seed);
       // Cross one extra sheet at close range to give the street fire depth.
-      if(distance<700&&heat>.22&&extra>0){
+      if(distance<(detail?700:380)&&heat>.22&&extra>0){
         extra--;
         const offset=(seed-.5)*length*.45;
         streetFlame.offsets.setXYZW(layers,x+Math.cos(bearing)*offset+Math.sin(bearing)*8,y+height*.32,
@@ -754,7 +755,7 @@ export function createTokyoFire(root){
         streetSmoke.offsets.setXYZW(columns,x+68*lift*lift,y+height*.67+lift*172,-z+43*lift*lift,36+lift*77);
         streetSmoke.styles.setXYZW(columns++,heat*.83*Math.sin(lift*Math.PI),Math.sin(seed*18)*.27,1.53,lift);
       }
-      if(distance<1100&&heat>.30&&haze<streetHazeLimit){
+      if(distance<(detail?1100:620)&&heat>.30&&haze<streetHazeLimit){
         const roll=.5+.5*Math.sin(lookTime*.71+seed*16);
         const thickness=(28+seed*47)*reach;
         const alpha=heat*(.71-.20*smooth(4,14,age))*smooth(16,90,distance)*(1-.52*smooth(65,265,camera.position.y));

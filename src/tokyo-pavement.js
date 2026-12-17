@@ -15,6 +15,7 @@ export function createPavement(root){
   const stones=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.5,0),
     new THREE.MeshStandardMaterial({roughness:.96,flatShading:true}),stoneLimit);
   stones.name="Tokyo fractured pavement";
+  stones.setColorAt(0,new THREE.Color());
   stones.frustumCulled=false;stones.count=0;
   stones.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   root.add(stones);

@@ -368,12 +368,6 @@ function begin(){
   resetEncounter(true);camera={...previous,eye:add(flight.p,offset)};
   transition={t:0,origin:camera,offset};
 }
-function touchOverheadHeading(){
-  const center=camera&&(!transition||transition.t>.82)?project(flight.p):null;
-  const dx=(input.x+1)*frameWidth*.5-(center?.x??frameWidth*.5);
-  const dy=(input.y+1)*frameHeight*.5-(center?.y??frameHeight*.5);
-  return Math.hypot(dx,dy)>frameHeight*.035?Math.atan2(dx,-dy):null;
-}
 function terrainPitchFloor(climb,surface){
   const f=flight, guard=flightConfig.terrain;
   let floor=-Infinity;
@@ -460,7 +454,8 @@ function flightTick(dt){
   if(f.gear>0)f.gear=1-smooth(.23,1.53,time-mission.lift);
   let turn=0,climb=0,headingError=null,pilotingPitch=false;
   if(piloting&&mode===0){
-    const heading=keyboard?(lateral||vertical?Math.atan2(lateral,vertical):null):touchOverheadHeading();
+    const heading=keyboard?(lateral||vertical?Math.atan2(lateral,vertical):null):
+      Math.hypot(input.x,input.y)>.11?Math.atan2(input.x,-input.y):null;
     if(heading!==null){
       headingError=angle(heading-f.yaw);
       const maxTurn=cfg.overheadTurnSpeed*turnScale;

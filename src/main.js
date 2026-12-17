@@ -1,4 +1,5 @@
 import {loadHeightfield} from "./heightfield.js";
+import {hasPublishedAssets} from "./asset-url.js";
 import {createSimulation} from "./simulation.js";
 import {createRenderer} from "./renderer.js";
 import {createCockpit} from "./cockpit.js";
@@ -13,7 +14,7 @@ import {titanGuardPhase} from "./titan-tactics.js";
 import {lightSortie,transformationCue} from "./transformation.js";
 
 const ids=["stage","world","instruments","boss","boss-percent","warning","intro","start","start-practice","loading","load-fill","load-label","load-percent","load-progress",
-  "combat","view","view-name","touch","boost","fire","air-gun","gun-hint","touch-kick","touch-ground-kick","touch-throw","throw-hint","throw-state","victory","again","quick-replay","kill-time",
+  "combat","view","view-name","touch","touch-stick","boost","fire","air-gun","gun-hint","touch-kick","touch-ground-kick","touch-throw","throw-hint","throw-state","victory","again","quick-replay","kill-time",
   "sortie","sortie-phase","sortie-range","sortie-note","ammo","sound","steering","steering-hint",
   "battle-top","battle-clock","battle-clock-label","battle-clock-value","player-state","player-label","player-percent","transform-status","transform-text","light-flash",
   "light-request","light-status","light-hint","player-points","boss-points",
@@ -105,7 +106,9 @@ function refresh(sim){
   hide("battle-top",!sim.flying||ended||victoryPortrait);
   hide("view",!alive||!air||emergency);
   disable("view",volleyLocked);
-  hide("touch",!alive||emergency||sim.giant.phase==="down");
+  hide("touch",!alive||emergency||transforming||sim.giant.phase==="down");
+  ui.touch.classList.toggle("ground",ground);
+  if(sim.input.pointer===null)hide("touch-stick",true);
   for(const id of ["touch-kick","touch-ground-kick"]){
     hide(id,!ground);
     disable(id,volleyLocked);
@@ -182,8 +185,9 @@ function refresh(sim){
       sim.crossingBay?"保持航向 · 目标在市中心":"城区已起火 · 跟随航标拦截"));
     ui.sortie.classList.toggle("contact",arrival);
   }
-  write("fire",ground?(sim.giant.clash?"连点压制":"近战"):missileCooldown>0?missileSeconds:"导弹");
-  write("touch-hint",volleyLocked?"齐射结束后恢复操控":ground?"拖动移动 · 向下拖动防御":transforming?"光之巨人 · 觉醒":"横拖滚转 · 长按加力");
+  write("fire",ground?(sim.giant.clash?"连点压制":"近战"):missileCooldown>0?"导弹 "+missileSeconds:"导弹");
+  write("touch-hint",volleyLocked?"齐射结束后恢复操控":ground?"上推接近 · 下拉后退防御":transforming?"光之巨人 · 觉醒":
+    sim.mode===0?"拖向目标方位 · 长按加力":"左右转向 · 上拉升下俯冲 · 长按加力");
   if(showDurability){
     const hp=updateHealth("player",playerMeter,air?sim.flight.hp:sim.giant.hp,air?sim.AIRFRAME_HP:sim.GIANT_HP);
     write("player-label",air?"TCP 战机":"光之巨人");
@@ -241,9 +245,9 @@ function refresh(sim){
 
 export let session=null;
 export const boot=(async ()=>{
-  const field=await loadHeightfield(progress);
+  const field=hasPublishedAssets()?null:await loadHeightfield(progress);
   const scene=await createRenderer(ui.world,field,progress);
-  const sim=createSimulation(field.ground,audio.event,scene.harbor.roof,scene.giantSteps,true);
+  const sim=createSimulation(field?.ground,audio.event,scene.harbor?.roof,scene.giantSteps,true);
   sim.selectTitanModel(scene.assetSources[1]==="custom-glb",scene.titanRig);
   if(new URLSearchParams(location.search).get("mode")==="giant")sim.restart("giant");
   const cockpit=createCockpit(ui.instruments);
@@ -317,7 +321,7 @@ export const boot=(async ()=>{
     scene.render(sim);
     const aim=sim.canLaunchMissile?sim.missileSolution(sim.view):null;
     const deck=cockpit.draw(sim,hud,aim);
-    if(hud.touch)ui.stage.style.setProperty("--deck",Math.round(deck)+"px");
+    if(hud.touch)styleValue(ui.stage,"--deck",Math.round(deck)+"px");
     return Boolean(aim?.lock);
   }
   function advance(dt){if(survey===null&&sim.flying)sim.tick(dt);}
@@ -334,7 +338,6 @@ export const boot=(async ()=>{
     audio.tick(sim,survey===null,missileLocked);
     stats.lastFrame=elapsed;
   }
-  ui["light-request"].addEventListener("click",()=>{if(!survey)sim.requestLight();});
   bindControls(ui.stage,ui,sim,()=>survey!==null||Boolean(sim.flightEmergency)||sim.dorsalFiring);
   window.addEventListener("keydown",unlockAudio);
   new ResizeObserver(resize).observe(ui.stage);
@@ -347,6 +350,9 @@ export const boot=(async ()=>{
     ui["giant-practice"].disabled=ui["base-sortie"].disabled=true;
   });
   resize();
+  progress(98);
+  write("load-label","正在准备城市光影与战斗特效");
+  await scene.prepare(sim);
   if(!sim.flying)scene.render(sim);
   draw();progress(100);ui.loading.hidden=true;
   ui.start.disabled=ui["start-practice"].disabled=false;

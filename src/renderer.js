@@ -13,17 +13,18 @@ import {buildImportedGiant} from "./imported-giant.js";
 import {createTigaAnimation} from "./tiga-animation.js";
 import {createTokyoCity} from "./tokyo-city.js";
 import {addActorRim} from "./tokyo-night-look.js";
-import {TCP_AIRBASE} from "./tokyo-layout.js";
+import {TCP_AIRBASE,TOKYO} from "./tokyo-layout.js";
 import {add,local,clamp,smooth} from "./math.js";
+import {assetUrl} from "./asset-url.js";
 
 const quadVertex=`varying vec2 vUv;
 void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
-const nativePixelBudget=1_350_000;
 const renderProfiles=[
   {scale:1,samples:4,shadow:2048,shadowStep:3,bloom:.29,streetDetail:true},
   {scale:1,samples:2,shadow:1536,shadowStep:4,bloom:.25,streetDetail:true},
   {scale:.94,samples:0,shadow:1024,shadowStep:5,bloom:.21,streetDetail:false},
-  {scale:.88,samples:0,shadow:1024,shadowStep:6,bloom:.18,streetDetail:false}
+  {scale:.88,samples:0,shadow:1024,shadowStep:6,bloom:.18,streetDetail:false},
+  {scale:.80,samples:0,shadow:1024,shadowStep:6,bloom:.16,streetDetail:false,nativePixels:520_000,fastAA:true}
 ];
 function postProcessing(renderer){
   const hdr=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:true,samples:0});
@@ -55,10 +56,12 @@ function postProcessing(renderer){
       gl_FragColor=vec4(color,1.);}`});
   const output=new THREE.ShaderMaterial({vertexShader:quadVertex,depthTest:false,depthWrite:false,
     uniforms:{image:{value:hdr.texture},lights:{value:bright.texture},pixel:{value:new THREE.Vector2()},subpixel:{value:.76},
-      heatZones:{value:Array.from({length:4},()=>new THREE.Vector4())},heatClock:{value:0},heatOn:{value:false}},fragmentShader:`
+      heatZones:{value:Array.from({length:4},()=>new THREE.Vector4())},heatClock:{value:0},heatOn:{value:false},
+      fastAA:{value:false}},fragmentShader:`
       uniform sampler2D image;uniform sampler2D lights;
       uniform vec2 pixel;uniform float subpixel;varying vec2 vUv;
       uniform vec4 heatZones[4];uniform float heatClock;uniform bool heatOn;
+      uniform bool fastAA;
       ${radiance}
       float luma(vec3 rgb){
         // Compress HDR for edge detection. The floor for saturated colors keeps blue and pink neon in the filter.
@@ -74,6 +77,15 @@ function postProcessing(renderer){
         float hi=max(m,max(max(n,s),max(w,e))),lo=min(m,min(min(n,s),min(w,e)));
         float range=hi-lo;
         if(range<max(.030,.114*hi))return center;
+        // Under sustained GPU load, use the local gradient instead of
+        // searching both directions for the endpoints of every edge.
+        if(fastAA){
+          vec2 gradient=vec2(e-w,n-s);
+          float contrast=abs((n+s+w+e)*.25-m)/range;
+          float weight=smoothstep(.09,.72,contrast);
+          vec2 offset=gradient*pixel/max(.001,max(abs(gradient.x),abs(gradient.y)));
+          return sceneColor(uv+offset*sign(n+s+w+e-4.*m)*(.42*weight));
+        }
         float nw=at(uv-x+y),ne=at(uv+x+y),sw=at(uv-x-y),se=at(uv+x-y);
         float horizontal=abs(nw+sw-2.*w)+2.*abs(n+s-2.*m)+abs(ne+se-2.*e);
         float vertical=abs(nw+ne-2.*n)+2.*abs(w+e-2.*m)+abs(sw+se-2.*s);
@@ -146,6 +158,7 @@ function postProcessing(renderer){
     threshold.uniforms.px.value.set(.74/width,.74/height);
     output.uniforms.pixel.value.set(1/width,1/height);
     output.uniforms.subpixel.value=samples>0?.43:.76;
+    output.uniforms.fastAA.value=Boolean(profile.fastAA);
   }
   function draw(scene,camera,heatSources,time){
     const uniforms=output.uniforms;
@@ -162,13 +175,27 @@ function postProcessing(renderer){
     pass(blurMat,bright);
     pass(output,null);
   }
-  return {size,draw,get samples(){return hdr.samples;}};
+  async function prepare(objects,camera,scene){
+    // A real draw also initializes shadow programs, vertex buffers and
+    // textures that compileAsync alone leaves until the first visible frame.
+    const previous=renderer.getRenderTarget();
+    const preview=new THREE.WebGLRenderTarget(8,8,{type:THREE.HalfFloatType});
+    renderer.setRenderTarget(preview);
+    try{
+      await renderer.compileAsync(objects,camera,scene);
+      renderer.render(scene,camera);
+    }finally{
+      renderer.setRenderTarget(previous);
+      preview.dispose();
+    }
+  }
+  return {size,draw,prepare,get samples(){return hdr.samples;}};
 }
 async function asset(path,procedural,test){
   const forceFallback=new URLSearchParams(location.search).get("models")==="procedural";
   if(!forceFallback){
     try{
-      const scene=(await new GLTFLoader().loadAsync(new URL(path,import.meta.url).href)).scene;
+      const scene=(await new GLTFLoader().loadAsync(assetUrl(path))).scene;
       if(test(scene))return {root:configureAsset(scene),source:"glb"};
     }catch{
       // The procedural version uses the same pivots and dimensions.
@@ -180,8 +207,7 @@ async function loadKaiju(scene){
   const mode=new URLSearchParams(location.search).get("models");
   if(mode!=="procedural"&&mode!=="default"&&mode!=="legacy"){
     try{
-      const url=new URL("../assets/godzilla_rigged_animated.glb",import.meta.url);
-      const gltf=await new GLTFLoader().loadAsync(url.href);
+      const gltf=await new GLTFLoader().loadAsync(assetUrl("godzilla_rigged_animated.glb"));
       return {controller:riggedKaijuController(scene,gltf),source:"rigged-glb"};
     }catch(error){
       console.warn("巨兽骨骼模型未能加载，正在使用旧版模型",error);
@@ -189,14 +215,13 @@ async function loadKaiju(scene){
   }
   if(mode!=="procedural"&&mode!=="default"){
     try{
-      const url=new URL("../assets/kaiju-custom.glb",import.meta.url);
-      const gltf=await new GLTFLoader().loadAsync(url.href);
+      const gltf=await new GLTFLoader().loadAsync(assetUrl("kaiju-custom.glb"));
       return {controller:importedKaijuController(scene,gltf.scene),source:"custom-glb"};
     }catch{
       // Both original asset paths remain available if the replacement cannot load.
     }
   }
-  const result=await asset("../assets/kaiju.glb",()=>buildLibrary("KaijuLibrary",kaijuParts()),
+  const result=await asset("kaiju.glb",()=>buildLibrary("KaijuLibrary",kaijuParts()),
     root=>["body","fin","head","tail4","claws"].every(k=>root.getObjectByName(k)));
   return {controller:bodyControllers(scene,result.root),source:result.source};
 }
@@ -206,8 +231,8 @@ async function loadGiant(){
   for(const model of ["giant-dj","tiga"]){
     try{
       const [gltf,steps]=await Promise.all([
-        loader.loadAsync(new URL(`../assets/${model}.glb`,import.meta.url).href),
-        fetch(new URL(`../assets/${model}-steps.json`,import.meta.url)).then(response=>{
+        loader.loadAsync(assetUrl(`${model}.glb`)),
+        fetch(assetUrl(`${model}-steps.json`)).then(response=>{
           if(!response.ok)throw new Error("巨人步法数据加载失败");
           return response.json();
         })
@@ -218,8 +243,7 @@ async function loadGiant(){
     }
   }
   try{
-    const url=new URL("../assets/giant-custom.glb",import.meta.url);
-    const {scene}=await loader.loadAsync(url.href);
+    const {scene}=await loader.loadAsync(assetUrl("giant-custom.glb"));
     return buildImportedGiant(scene);
   }catch(error){
     console.warn("自定义光之巨人加载失败，已启用程序化模型",error);
@@ -268,7 +292,9 @@ function bodyControllers(scene,source){
 }
 
 export async function createRenderer(canvas,field,progress){
-  const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:"high-performance"});
+  // Geometry gets MSAA in the HDR pass. The canvas only receives the
+  // already filtered full-screen quad.
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:false,alpha:false,powerPreference:"high-performance"});
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=THREE.PCFSoftShadowMap;
   renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -298,17 +324,23 @@ export async function createRenderer(canvas,field,progress){
   scene.add(skyLight,sun,sun.target,fill);
   for(const light of [skyLight,sun,fill])light.layers.enable(3);
   const pipeline=postProcessing(renderer);
-  const base=createAirbase(scene),tcp=createAirbase(scene,TCP_AIRBASE,true);
+  // A null heightfield selects the Tokyo-only web release. Only the
+  // development build prepares the unused coastal scene.
+  const base=field?createAirbase(scene):null,tcp=createAirbase(scene,TCP_AIRBASE,true);
+  const coast=field?Promise.all([
+    loadHarbor(scene,renderer),
+    new THREE.TextureLoader().loadAsync(assetUrl("bay-clouds.png"))
+  ]):null;
   progress(91);
-  const [jetAsset,titanAsset,giantAsset,harbor,bayClouds]=await Promise.all([
-    asset("../assets/fighter.glb",()=>buildLibrary("Fighter",fighterParts()),p=>Boolean(p.getObjectByName("Airframe")&&p.getObjectByName("Canopy"))),
-    loadKaiju(scene),loadGiant(),loadHarbor(scene,renderer),
-    new THREE.TextureLoader().loadAsync(new URL("../assets/bay-clouds.png",import.meta.url).href)
+  const [jetAsset,titanAsset,giantAsset,coastAssets]=await Promise.all([
+    asset("fighter.glb",()=>buildLibrary("Fighter",fighterParts()),p=>Boolean(p.getObjectByName("Airframe")&&p.getObjectByName("Canopy"))),
+    loadKaiju(scene),loadGiant(),coast
   ]);
-  bayClouds.wrapS=THREE.RepeatWrapping;
-  const world=createLandscape(scene,field,sun,bayClouds);
-  const tokyo=createTokyoCity(scene),moonlight=new THREE.Vector3(.34,.79,.46).normalize();
-  const reflect=harborReflection(renderer,scene,world.waterUniforms);
+  const [harbor,bayClouds]=coastAssets??[];
+  if(bayClouds)bayClouds.wrapS=THREE.RepeatWrapping;
+  const world=field?createLandscape(scene,field,sun,bayClouds):null;
+  const tokyo=createTokyoCity(scene,tcp.floodlight),moonlight=new THREE.Vector3(.34,.79,.46).normalize();
+  const reflect=world?harborReflection(renderer,scene,world.waterUniforms):null;
   progress(97);
   const fighter=jetAsset.root;
   const fighterMaterials=new Map();
@@ -346,7 +378,7 @@ export async function createRenderer(canvas,field,progress){
   function setDistrict(city){
     if(night===city)return;
     night=city;
-    world.root.visible=harbor.root.visible=base.root.visible=!city;
+    if(world)world.root.visible=harbor.root.visible=base.root.visible=!city;
     tokyo.root.visible=city;
     tcp.root.visible=city;
     scene.background.setHex(city?0x111522:0xaebfc0);
@@ -363,7 +395,8 @@ export async function createRenderer(canvas,field,progress){
   }
   function sizePipeline(){
     const profile=renderProfiles[quality],area=Math.max(1,displaySize.x*displaySize.y);
-    renderScale=Math.max(profile.scale,Math.min(1,Math.sqrt(nativePixelBudget/area)));
+    const budget=profile.nativePixels??1_350_000;
+    renderScale=Math.max(profile.scale,Math.min(1,Math.sqrt(budget/area)));
     worldSize.set(Math.max(1,Math.round(displaySize.x*renderScale)),Math.max(1,Math.round(displaySize.y*renderScale)));
     pipeline.size(worldSize.x,worldSize.y,profile);
   }
@@ -371,10 +404,12 @@ export async function createRenderer(canvas,field,progress){
     if(elapsed<.006||!Number.isFinite(elapsed))return;
     const sample=Math.min(.09,elapsed);
     frameAverage+=(sample-frameAverage)*.064;
-    const down=frameAverage>1/39&&quality<renderProfiles.length-1;
+    const next=renderProfiles[quality+1];
+    const down=next&&frameAverage>(next.nativePixels?1/32:1/39);
     const up=frameAverage<.0175&&quality>0;
     qualityTime=down||up?qualityTime+sample:0;
-    if((down&&qualityTime>1.65)||(up&&qualityTime>7)){
+    const downDelay=frameAverage>1/24 ? .65 : 1.65;
+    if((down&&qualityTime>downDelay)||(up&&qualityTime>7)){
       quality+=down?1:-1;
       qualityTime=0;
       sizePipeline();
@@ -419,7 +454,7 @@ export async function createRenderer(canvas,field,progress){
     setDistrict(sim.tokyoActive);
     updateCamera(view);
     if(night){tcp.update(sim.time,view.eye,sim.cityDamage);}
-    else{
+    else if(world){
       world.update(sim,view.eye);
       harbor.update(sim.time,size.y);
       base.update(sim.time,view.eye);
@@ -457,10 +492,36 @@ export async function createRenderer(canvas,field,progress){
     for(let i=weapons.length;i<missilePool.length;i++)missilePool[i].visible=false;
     effects.update(sim,view,exterior,worldSize.y,hero.beamOrigin,hero.timerOrigin,hero.eyes,hero.crystal,hero.specialRig);
     positionShadow(sim);
-    if(!night)reflect(camera,quality);
+    if(!night)reflect?.(camera,quality);
     pipeline.draw(scene,camera,night?tokyo.heatSources:null,lookTime);
   }
-  return {render,resize,updateQuality,renderer,camera,scene,harbor,tokyo,get samples(){return pipeline.samples;},
+  async function prepare(sim){
+    if(!sim.tokyoActive)return;
+    setDistrict(true);
+    // Include hidden damage, smoke, occlusion and character meshes. The
+    // target scene supplies the lights, so skip the second light traversal.
+    const objects=new THREE.Group();
+    objects.visible=false;
+    objects.children=scene.children.filter(node=>node!==world?.root&&node!==harbor?.root&&node!==base?.root);
+    const hidden=[];
+    tokyo.root.traverse(node=>{
+      if(!node.visible){
+        hidden.push(node);
+        node.visible=true;
+      }
+    });
+    camera.position.set(0,120,-TOKYO.z+470);
+    camera.lookAt(0,70,-TOKYO.z);
+    sun.target.position.set(0,55,-TOKYO.z);
+    sun.position.copy(sun.target.position).addScaledVector(moonlight,4200);
+    sun.shadow.needsUpdate=true;
+    try{
+      await pipeline.prepare(objects,camera,scene);
+    }finally{
+      for(const node of hidden)node.visible=false;
+    }
+  }
+  return {render,prepare,resize,updateQuality,renderer,camera,scene,harbor,tokyo,get samples(){return pipeline.samples;},
     get quality(){return renderScale;},get renderSize(){return worldSize.toArray();},
     assetSources:[jetAsset.source,titanAsset.source],titanRig:titanAsset.source==="rigged-glb"?titan:null,
     giantSource:giantAsset?.mixamo?"mixamo-glb":giantAsset?"custom-glb":"procedural",

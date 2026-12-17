@@ -245,17 +245,18 @@ export function createAirbase(scene,base=AIRBASE,night=false){
         cube(amber,u,.18,s*(approach+i*7),.38,.18,.72,0,0,0,false);
       }
     }
-    const floodlight=new THREE.PointLight(0xc5eafa,410,58,2);
-    floodlight.position.set(-26,14,177);
-    root.add(floodlight);
   }
+  // The runway lamp uses a Tokyo light slot, so culling the base does not
+  // change the number of lights in every city material's shader.
+  const lamp=night?root.localToWorld(new THREE.Vector3(-26,14,177)):null;
+  const floodlight=lamp?{p:[lamp.x,lamp.y,-lamp.z],color:0xc5eafa,power:410,range:58}:null;
   for(const {material,shadow,mats,parent} of groups.values()){
     const batch=new THREE.InstancedMesh(unitBox,material,mats.length);
     mats.forEach((matrix,i)=>batch.setMatrixAt(i,matrix));
     batch.castShadow=shadow;batch.receiveShadow=true;
     batch.computeBoundingSphere();parent.add(batch);
   }
-  return {root,update(time,eye,damage){
+  return {root,floodlight,update(time,eye,damage){
     root.visible=Math.hypot(eye[0]-base.x,eye[2]-base.z)<(night?1380:3200);
     if(!root.visible)return;
     for(const {id,node,materials} of structures){

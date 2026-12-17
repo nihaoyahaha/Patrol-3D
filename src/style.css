@@ -9,7 +9,8 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
 .insignia{width:36px;height:36px;display:grid;place-items:center;background:#f8bb8a19;border:1px solid #e5a67d4d}.insignia svg{width:23px;height:23px;fill:var(--warm)}.insignia-line{fill:none;stroke:#744c4c;stroke-width:1.1}
 .sector{margin-left:auto;gap:11px;color:#b9bdc6;letter-spacing:.12em;font-size:12px;white-space:nowrap}.sector>span:first-child{width:6px;height:6px;background:#efaa81;transform:rotate(45deg)}.sector-rule{height:12px;width:1px;background:#525060}
 .utility{gap:8px;min-height:34px;padding:6px 11px;background:#161d27;border:1px solid #3a4455;font-size:12px;white-space:nowrap}.utility:hover{background:#283442}.utility i{width:6px;height:6px;border:1px solid #a0aebf}.utility[aria-pressed=true] i{background:#a1e4d2;border-color:#a1e4d2}
-#stage{position:relative;isolation:isolate;min-width:0;overflow:hidden;background:#242437;border:1px solid #54454e;touch-action:none;user-select:none}
+#stage{position:relative;isolation:isolate;min-width:0;overflow:hidden;background:#242437;border:1px solid #54454e;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#stage img{-webkit-user-drag:none}
 #stage canvas{position:absolute;inset:0;display:block;width:100%;height:100%}#instruments{pointer-events:none;z-index:1}.flying #instruments{cursor:none}#stage.flying{cursor:none}#stage button{cursor:pointer}
 .framing{position:absolute;inset:10px;z-index:2;pointer-events:none;--c:#ffe1c2a3;background:linear-gradient(var(--c),var(--c)) top left/14px 1px,linear-gradient(var(--c),var(--c)) top left/1px 14px,linear-gradient(var(--c),var(--c)) top right/14px 1px,linear-gradient(var(--c),var(--c)) top right/1px 14px,linear-gradient(var(--c),var(--c)) bottom left/14px 1px,linear-gradient(var(--c),var(--c)) bottom left/1px 14px,linear-gradient(var(--c),var(--c)) bottom right/14px 1px,linear-gradient(var(--c),var(--c)) bottom right/1px 14px;background-repeat:no-repeat}
 .title-screen {
@@ -48,6 +49,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
 .title-screen :is(.brand strong, .sector, #giant-practice, #base-sortie, .framing, .statusbar) { display: none; }
 .title-screen #stage { height: 100%; border: 0; touch-action: pan-y; }
 .title-screen #stage canvas { visibility: hidden; }
+#retry-download { margin-top: 10px; }
 #intro { position: absolute; inset: 0; z-index: 3; background: #101a28; }
 .intro-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 66% 50%; }
 #intro::before {
@@ -393,4 +395,68 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
 @media (prefers-reduced-motion: reduce) {
   .fighter-health--player .health-lag { transition: none; }
   .fighter-health.timer-low .health-meter { animation: none; }
+}
+
+@media (any-pointer: coarse) {
+  .shell { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+}
+.touch-screen .shell {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.touch-screen .shell button { touch-action: manipulation; }
+.touch-screen .shell:not(.title-screen) {
+  min-height: 0;
+  padding-left: max(9px, env(safe-area-inset-left));
+  padding-right: max(9px, env(safe-area-inset-right));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.touch-screen .statusbar { justify-content: center; }
+.touch-screen .statusbar .weapons { display: none; }
+.touch-screen .touch-hint {
+  text-align: center;
+  font-size: 11px;
+  white-space: normal;
+}
+.touch-screen .touch {
+  right: 10px;
+  gap: 6px;
+}
+.touch-screen .touch button {
+  min-height: 48px;
+  min-width: clamp(52px, 16vw, 66px);
+  padding: 7px;
+  touch-action: none;
+  overflow-wrap: normal;
+  font-size: 12px;
+}
+.touch-screen #fire { width: clamp(62px, 20vw, 83px); }
+.touch-screen .touch.ground #fire { width: auto; }
+.touch-screen :is(.battle-view-actions .view, #light-request) { min-height: 40px; }
+.touch-screen .touch button.active, .touch-screen .battle-view-actions .view.active {
+  border-color: var(--cyan);
+  background: #294752;
+}
+.touch-stick {
+  display: none;
+  position: absolute;
+  place-items: center;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  background: #14202d90;
+  border: 1px solid #b8ece6ac;
+  border-radius: 50%;
+}
+.touch-screen .touch-stick { display: grid; }
+.touch-stick i {
+  width: 38%;
+  aspect-ratio: 1;
+  background: #96dad6a3;
+  border: 1px solid #c6fff6c4;
+  border-radius: 50%;
+}
+@media (max-width: 460px) and (orientation: portrait) {
+  .touch-screen .touch.ground { display: grid; grid-template-columns: repeat(2, minmax(56px, 1fr)); }
+  .touch-screen .touch-hint { line-height: 1.35; }
 }

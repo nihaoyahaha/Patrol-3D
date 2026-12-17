@@ -2,61 +2,62 @@ import {dorsalPlantTime} from "./titan-dorsal.js";
 import {distanceToSegment,smooth} from "./math.js";
 import {flightConfig} from "./flight-config.js";
 import {createDisasterAudio,streetPan} from "./tokyo-disaster-audio.js";
+import {assetUrl} from "./asset-url.js";
 
 const musicTracks={
-  aircraft:new URL("../assets/music/future-gladiator.mp3",import.meta.url).href,
-  giant:new URL("../assets/music/big-rock.mp3",import.meta.url).href
+  aircraft:assetUrl("music/future-gladiator.mp3"),
+  giant:assetUrl("music/big-rock.mp3")
 };
 const effectFiles={
-  rackRelease:new URL("../assets/sfx/missile-launch.mp3",import.meta.url).href,
-  aircraftTakeoff:new URL("../assets/sfx/aircraft-takeoff.mp3",import.meta.url).href,
-  afterburner:new URL("../assets/sfx/afterburner.mp3",import.meta.url).href,
-  flightWind:new URL("../assets/sfx/aircraft-flight-wind.mp3",import.meta.url).href,
-  radarLock:new URL("../assets/sfx/aircraft-radar-lock.wav",import.meta.url).href,
-  aircraftDamageWarning:new URL("../assets/sfx/aircraft-damage-warning.mp3",import.meta.url).href,
-  aircraftCrashGround:new URL("../assets/sfx/aircraft-crash-ground.mp3",import.meta.url).href,
-  aircraftCrashWater:new URL("../assets/sfx/aircraft-crash-water.mp3",import.meta.url).href,
-  missileImpact:new URL("../assets/sfx/missile-impact.mp3",import.meta.url).href,
-  gun:new URL("../assets/sfx/aircraft-gun.mp3",import.meta.url).href,
-  gunTitanHit:new URL("../assets/sfx/aircraft-gun-titan-hit.mp3",import.meta.url).href,
-  vehicleBlast:new URL("../assets/sfx/vehicle-explosion.mp3",import.meta.url).href,
-  buildingCollapse:new URL("../assets/sfx/building-collapse.mp3",import.meta.url).href,
-  titanBlast:new URL("../assets/sfx/kaiju-defeat-explosion.mp3",import.meta.url).href,
-  titanLandStep:new URL("../assets/sfx/kaiju-footstep-land.wav",import.meta.url).href,
-  titanWaterStep:new URL("../assets/sfx/kaiju-footstep-water.mp3",import.meta.url).href,
-  rushDrive:new URL("../assets/sfx/kaiju-rush-start.mp3",import.meta.url).href,
-  rushImpact:new URL("../assets/sfx/kaiju-rush-impact.mp3",import.meta.url).href,
-  breathCharge:new URL("../assets/sfx/kaiju-breath-charge.mp3",import.meta.url).href,
-  dorsalCharge:new URL("../assets/sfx/kaiju-dorsal-charge.mp3",import.meta.url).href,
-  atomicBreath:new URL("../assets/sfx/atomic-breath.wav",import.meta.url).href,
-  dorsalFire:new URL("../assets/sfx/kaiju-dorsal-volley.mp3",import.meta.url).href,
-  tailSweep:new URL("../assets/sfx/kaiju-tail-sweep.mp3",import.meta.url).href,
-  tailImpact:new URL("../assets/sfx/kaiju-tail-impact.mp3",import.meta.url).href,
-  giantDefeatKnee:new URL("../assets/sfx/giant-defeat-knee.mp3",import.meta.url).href,
-  giantBodyFall:new URL("../assets/sfx/giant-body-fall.mp3",import.meta.url).href,
-  timer:new URL("../assets/sfx/giant-low-health-timer.mp3",import.meta.url).href,
-  transform:new URL("../assets/sfx/giant-transform.mp3",import.meta.url).href,
-  returnToAircraft:new URL("../assets/sfx/giant-return-to-aircraft.mp3",import.meta.url).href,
-  energyThrow:new URL("../assets/sfx/giant-orb-throw.mp3",import.meta.url).href,
-  energyImpact:new URL("../assets/sfx/giant-orb-impact.mp3",import.meta.url).href,
-  giantPunchWhoosh:new URL("../assets/sfx/giant-punch-whoosh.mp3",import.meta.url).href,
-  giantKickWhoosh:new URL("../assets/sfx/giant-kick-whoosh.mp3",import.meta.url).href,
-  giantGroundKickHit:new URL("../assets/sfx/giant-ground-kick-hit.mp3",import.meta.url).href,
-  giantFlyingKickHit:new URL("../assets/sfx/giant-flying-kick-hit.mp3",import.meta.url).href,
-  giantForwardRoll:new URL("../assets/sfx/giant-forward-roll.mp3",import.meta.url).href,
-  shield:new URL("../assets/sfx/giant-shield-hit.mp3",import.meta.url).href,
-  victory:new URL("../assets/sfx/mission-victory.mp3",import.meta.url).href,
-  failure:new URL("../assets/sfx/mission-failure.mp3",import.meta.url).href
+  rackRelease:assetUrl("sfx/missile-launch.mp3"),
+  aircraftTakeoff:assetUrl("sfx/aircraft-takeoff.mp3"),
+  afterburner:assetUrl("sfx/afterburner.mp3"),
+  flightWind:assetUrl("sfx/aircraft-flight-wind.mp3"),
+  radarLock:assetUrl("sfx/aircraft-radar-lock.wav"),
+  aircraftDamageWarning:assetUrl("sfx/aircraft-damage-warning.mp3"),
+  aircraftCrashGround:assetUrl("sfx/aircraft-crash-ground.mp3"),
+  aircraftCrashWater:assetUrl("sfx/aircraft-crash-water.mp3"),
+  missileImpact:assetUrl("sfx/missile-impact.mp3"),
+  gun:assetUrl("sfx/aircraft-gun.mp3"),
+  gunTitanHit:assetUrl("sfx/aircraft-gun-titan-hit.mp3"),
+  vehicleBlast:assetUrl("sfx/vehicle-explosion.mp3"),
+  buildingCollapse:assetUrl("sfx/building-collapse.mp3"),
+  titanBlast:assetUrl("sfx/kaiju-defeat-explosion.mp3"),
+  titanLandStep:assetUrl("sfx/kaiju-footstep-land.wav"),
+  titanWaterStep:assetUrl("sfx/kaiju-footstep-water.mp3"),
+  rushDrive:assetUrl("sfx/kaiju-rush-start.mp3"),
+  rushImpact:assetUrl("sfx/kaiju-rush-impact.mp3"),
+  breathCharge:assetUrl("sfx/kaiju-breath-charge.mp3"),
+  dorsalCharge:assetUrl("sfx/kaiju-dorsal-charge.mp3"),
+  atomicBreath:assetUrl("sfx/atomic-breath.wav"),
+  dorsalFire:assetUrl("sfx/kaiju-dorsal-volley.mp3"),
+  tailSweep:assetUrl("sfx/kaiju-tail-sweep.mp3"),
+  tailImpact:assetUrl("sfx/kaiju-tail-impact.mp3"),
+  giantDefeatKnee:assetUrl("sfx/giant-defeat-knee.mp3"),
+  giantBodyFall:assetUrl("sfx/giant-body-fall.mp3"),
+  timer:assetUrl("sfx/giant-low-health-timer.mp3"),
+  transform:assetUrl("sfx/giant-transform.mp3"),
+  returnToAircraft:assetUrl("sfx/giant-return-to-aircraft.mp3"),
+  energyThrow:assetUrl("sfx/giant-orb-throw.mp3"),
+  energyImpact:assetUrl("sfx/giant-orb-impact.mp3"),
+  giantPunchWhoosh:assetUrl("sfx/giant-punch-whoosh.mp3"),
+  giantKickWhoosh:assetUrl("sfx/giant-kick-whoosh.mp3"),
+  giantGroundKickHit:assetUrl("sfx/giant-ground-kick-hit.mp3"),
+  giantFlyingKickHit:assetUrl("sfx/giant-flying-kick-hit.mp3"),
+  giantForwardRoll:assetUrl("sfx/giant-forward-roll.mp3"),
+  shield:assetUrl("sfx/giant-shield-hit.mp3"),
+  victory:assetUrl("sfx/mission-victory.mp3"),
+  failure:assetUrl("sfx/mission-failure.mp3")
 };
 const environmentCues={
-  traffic:{url:new URL("../assets/sfx/city-traffic.mp3",import.meta.url).href},
-  fire:{url:new URL("../assets/sfx/city-fire-loop.mp3",import.meta.url).href},
-  ocean:{url:new URL("../assets/sfx/ocean-ambience.mp3",import.meta.url).href,offset:5.5}
+  traffic:{url:assetUrl("sfx/city-traffic.mp3")},
+  fire:{url:assetUrl("sfx/city-fire-loop.mp3")},
+  ocean:{url:assetUrl("sfx/ocean-ambience.mp3"),offset:5.5}
 };
 const punchCues=[
-  {url:new URL("../assets/sfx/giant-punch-3.mp3",import.meta.url).href,offset:.145},
-  {url:new URL("../assets/sfx/giant-punch-2.mp3",import.meta.url).href,offset:.15},
-  {url:new URL("../assets/sfx/giant-punch-1.mp3",import.meta.url).href,offset:.072}
+  {url:assetUrl("sfx/giant-punch-3.mp3"),offset:.145},
+  {url:assetUrl("sfx/giant-punch-2.mp3"),offset:.15},
+  {url:assetUrl("sfx/giant-punch-1.mp3"),offset:.072}
 ];
 const actionCues={
   aircraftDamageWarning:{offset:0,duration:1.14,volume:.86},
@@ -98,7 +99,7 @@ const breathLoopStart=2.7;
 const gunAudioOffset=.02,gunLoopEnd=1.4,collapseAudioOffset=.035,collapseChainGap=1.25;
 const roarFiles=Array.from({length:10},(_,i)=>{
   const number=String(i+1).padStart(2,"0");
-  return new URL(`../assets/sfx/kaiju-roar-${number}.wav`,import.meta.url).href;
+  return assetUrl(`sfx/kaiju-roar-${number}.wav`);
 });
 const roarSilence=10,ambientRoarSilence=20,roarEntryDelay=4;
 

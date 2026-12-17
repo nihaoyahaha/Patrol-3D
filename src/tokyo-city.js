@@ -392,7 +392,8 @@ function nightSky(){
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`});
-  const dome=new THREE.Mesh(new THREE.SphereGeometry(12000,28,16),mat);dome.frustumCulled=false;dome.renderOrder=-10;
+  // Draw after opaque streets and water so depth testing skips hidden sky.
+  const dome=new THREE.Mesh(new THREE.SphereGeometry(12000,28,16),mat);dome.frustumCulled=false;dome.renderOrder=4;
   return dome;
 }
 
@@ -428,6 +429,7 @@ function nightWater(){
         for(int i=0;i<${sources.length};i++){
           vec4 source=sources[i];vec2 ray=source.xz-cameraPosition.xz;
           float height=eye*(dot(ray,waterRay)/max(1.,range)-1.);
+          if(height<=-3.||height>=source.y)continue;
           float crossRay=abs(dot(ray,across)+broad*13.+(swell-.5)*(4.+height*.16));
           float width=source.w==1.?4.4:6.5;
           float spill=exp(-crossRay*crossRay/(width*width+max(0.,height)*2.5));
@@ -443,6 +445,7 @@ function nightWater(){
         #include <colorspace_fragment>
       }`});
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(16000,16000).rotateX(-Math.PI/2),material);
+  mesh.renderOrder=3;
   let revision=-1;
   return {mesh,update(sim,clock){
     material.uniforms.clock.value=clock;
@@ -454,7 +457,7 @@ function nightWater(){
   }};
 }
 
-export function createTokyoCity(scene){
+export function createTokyoCity(scene,runwayLight){
   const root=new THREE.Group();root.name="Tokyo Night";root.position.z=-TOKYO.z;root.visible=false;scene.add(root);
   const fire=createTokyoFire(root),damageLook=createTokyoDamageLook(fire.heatTexture),footing=createTokyoFooting(root);
   const exposed=createExposedFloors(root,damageLook);
@@ -1191,9 +1194,17 @@ export function createTokyoCity(scene){
   // Undefined = never drawn, null = driving, hiddenPart = closed span, or a wreck.
   const carStates=[],signals=[],rolling=new Set();
   let lastTrafficTime=-1,lastWreckCount=-1,lastGeneration=-1;
-  function trafficFrame(sim){
+  function trafficFrame(sim,camera){
     const {time}=sim,{wrecks,frame,roadClosed}=sim.traffic;
-    if(lastTrafficTime===time&&lastWreckCount===wrecks.size&&lastGeneration===sim.cityDamage.generation)return;
+    const distance=Math.hypot(camera.position.x,camera.position.z+TOKYO.z);
+    // Only throttle the distant meshes. Traffic simulation and hit tests
+    // continue at the simulation rate, and new wrecks appear immediately.
+    const refreshInterval=distance>3150?1/15:0;
+    const changedDetail=wheels.visible!==(distance<2300);
+    wheels.visible=distance<2300;
+    const age=time-lastTrafficTime;
+    if(!changedDetail&&(age===0||age>0&&age<refreshInterval)&&
+        lastWreckCount===wrecks.size&&lastGeneration===sim.cityDamage.generation)return;
     lastTrafficTime=time;lastWreckCount=wrecks.size;lastGeneration=sim.cityDamage.generation;
     const poses=frame(time);
     let appearanceDirty=false,lightDirty=false;
@@ -1201,7 +1212,7 @@ export function createTokyoCity(scene){
       const wreck=wrecks.get(i);
       const state=wreck??(roadClosed(poses[i])?hiddenPart:null);
       const changed=carStates[i]!==state;
-      if(state&&!changed&&!rolling.has(i))return;
+      if(state&&!changed&&!rolling.has(i)&&!changedDetail)return;
       carStates[i]=state;
       appearanceDirty||=changed;
       const at=wreck?.pose??poses[i],z=at.p[2]-TOKYO.z;
@@ -1274,7 +1285,7 @@ export function createTokyoCity(scene){
       }
       for(let j=0;j<2;j++){
         const axle=(j===0?1:-1)*length*.32,tire=truck?1.17:.94;
-        for(let l=0;l<2;l++){
+        if(wheels.visible)for(let l=0;l<2;l++){
           const across=(l===0?-1:1)*width*.43;
           write(wheels,i*4+j*2+l,part(axle,across,tire*(wreck?.40:.50),.43,tire,tire,undefined,
             wreck?side*.17:0,wreck&&l===j?side*.20:0));
@@ -1292,7 +1303,7 @@ export function createTokyoCity(scene){
       }
     });
     for(const [mesh] of batches){
-      if(mesh!==debris||appearanceDirty)mesh.instanceMatrix.needsUpdate=true;
+      if(mesh.visible&&(mesh!==debris||appearanceDirty))mesh.instanceMatrix.needsUpdate=true;
       if((appearanceDirty||lightDirty&&(mesh===lamps||mesh===tails))&&mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
     }
   }
@@ -1317,6 +1328,9 @@ export function createTokyoCity(scene){
     // fighter. Light from a distant explosion must not mask a nearby flame.
     const player=sim.giant.phase==="flight"?sim.flight.p:sim.giant.p;
     const boss=sim.titan.base;
+    if(runwayLight&&Math.hypot(camera.position.x-runwayLight.p[0],camera.position.z+runwayLight.p[2])<1000){
+      events.unshift(runwayLight);
+    }
     let first=null,second=null;
     function bounceLight(p,other){
       let best=null,score=.015,heat=0;
@@ -1354,6 +1368,7 @@ export function createTokyoCity(scene){
     for(let i=0;i<flashes.length;i++){
       const light=flashes[i],event=events[i];
       light.intensity=event?.power??0;
+      light.distance=event?.range??420;
       if(event){
         light.color.set(event.color);
         light.position.set(event.p[0],event.p[1],TOKYO.z-event.p[2]);
@@ -1372,7 +1387,7 @@ export function createTokyoCity(scene){
       const light=1.82+.31*Math.sin(sim.time*.73+i*1.47)+.05*Math.sin(sim.time*27+i);
       m.color.setRGB(light,light,light);
     });
-    trafficFrame(sim);
+    trafficFrame(sim,camera);
     updateSweepLamps(sim);
     footing.update(sim,heroFeet);
     damageLook.update(sim.cityDamage,sim.time);

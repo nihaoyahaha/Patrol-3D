@@ -10,6 +10,7 @@ export function createExposedFloors(root,damageLook){
   shape.setAttribute("cityBuilding",ids);
   damageLook.materialDamage(material,"frame");
   const mesh=new THREE.InstancedMesh(shape,material,capacity);
+  mesh.setColorAt(0,new THREE.Color());
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.name="Tokyo exposed floors";mesh.frustumCulled=false;
   mesh.visible=false;mesh.count=0;root.add(mesh);

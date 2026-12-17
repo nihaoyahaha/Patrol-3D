@@ -1,0 +1,34 @@
+{
+  "music/big-rock.mp3": {
+    "original": "1faf8048f3c772667a6f9d56a10a3803a0385efe09531c91fe72c4cf66c0a15e",
+    "encoded": "2b1caccb44161b72ab40771e6a143835635e8f77b0f0fe0efb29465405cf972b"
+  },
+  "music/future-gladiator.mp3": {
+    "original": "b4894f98d8df121b5194fbea8c23dc238b140a56b7933b2b0134808a8e6878ca",
+    "encoded": "8d6c70ab7f253ff58ed01602baf06b86b498f5d9268ed74659a4c8804e4129a3"
+  },
+  "sfx/aircraft-flight-wind.mp3": {
+    "original": "e0ef52213165e2ef6adbd3366d49a2329ab69b183269f07106c04577a038904e",
+    "encoded": "fb65c10929f300910be784fd704a026c85959b74eb42466a6470c3ae0f7e40d4"
+  },
+  "sfx/aircraft-takeoff.mp3": {
+    "original": "e598ceab5d1eace546bf2367b5d378d71b33ef67e76bbba64ec1dc624340761b",
+    "encoded": "40ce1194ab29817a79ba4eecb30640b31cf9a0be6d178661d5363f88733a824d"
+  },
+  "sfx/city-fire-loop.mp3": {
+    "original": "d28393defe7c4e3dcbee42553e0c2f5bec41dcfd1c1d0506b3bb914db36e2205",
+    "encoded": "24edbe1a2646f8db0e979d874827fdc776842a1c5e0b9a44859951ef249bec2f"
+  },
+  "sfx/city-traffic.mp3": {
+    "original": "1af8551aef27e40eaae86536d832eca23869cc2c37686867e92df06ef8905c74",
+    "encoded": "0648a60ff07e444b0fc3b663667ecab5523c59358328da93b579aec96fd36418"
+  },
+  "sfx/kaiju-dorsal-charge.mp3": {
+    "original": "c23efdf4193ee74556e72f9b306b64ed100b3616fc769313beb069978e0accf5",
+    "encoded": "ee42dc9a73466f17302fdda7c3a4af0a330e9604562eb6551cf54dbe62675c2d"
+  },
+  "sfx/ocean-ambience.mp3": {
+    "original": "f093190aecf5f52cfda4f05e1e1dacd2c65d6cc3054f9dbbea752bac4b9e1bc3",
+    "encoded": "e87b9bfd04e5251a000d72389fad22d9a0eda50dea39e7e933c769fc876f2254"
+  }
+}
