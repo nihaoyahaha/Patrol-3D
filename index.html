@@ -4,7 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#10141d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="巡航者">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>巡航者 · 海湾警戒</title>
+<link rel="manifest" href="./assets/patrol.webmanifest">
+<link rel="apple-touch-icon" href="./assets/icons/patrol-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ffcb9c' d='M16 2 20 13 29 24 19 21 16 30 13 21 3 24 12 13Z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./src/style.css">
 <script type="importmap">
@@ -20,8 +25,19 @@
       <button id="giant-practice" class="utility" disabled>巨人对战</button>
       <button id="base-sortie" class="utility" disabled>基地出击</button>
       <button id="sound" class="utility" aria-pressed="true"><i aria-hidden="true"></i><span>声音：开</span></button>
+      <button id="fullscreen" class="utility" type="button" aria-label="进入全屏" title="进入全屏" disabled>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/><path d="M2 6h4V2m8 4h-4V2m-8 8h4v4m8-4h-4v4"/></svg><span>全屏</span>
+      </button>
     </div>
   </header>
+  <aside id="fullscreen-help" aria-labelledby="fullscreen-help-title" hidden>
+    <strong id="fullscreen-help-title">从主屏幕启动全屏游戏</strong>
+    <p id="fullscreen-help-detail"></p>
+    <div>
+      <button id="fullscreen-install" class="utility" type="button" hidden>安装巡航者</button>
+      <button id="fullscreen-help-close" class="utility" type="button">知道了</button>
+    </div>
+  </aside>
   <section id="stage" aria-label="巡航者战斗画面">
     <canvas id="world"></canvas>
     <canvas id="instruments" aria-hidden="true"></canvas>
@@ -122,6 +138,7 @@
 </main>
 <div id="light-flash" aria-hidden="true" hidden></div>
 <audio id="bgm" loop preload="none"></audio>
+<script src="./src/fullscreen.js"></script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

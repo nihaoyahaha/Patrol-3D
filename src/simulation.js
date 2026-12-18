@@ -21,8 +21,8 @@ import {tigaConfig} from "./tiga-config.js";
 import {BREATH_LOCK,titanCue} from "./titan-cues.js";
 import {groundTailAttack,rushAttack,rushBrakeAt,rushCarryTime,rushContact,rushEnd,rushLock,rushMotion,tailContact,
   tailFootsteps,tailLag,tailTurn} from "./titan-melee.js";
-import {dorsalAimRay,dorsalAttack,dorsalBow,dorsalCameraLead,dorsalCharge,dorsalCooldown,dorsalFan,dorsalFinPower,
-  dorsalFrontDistance,dorsalOrigin,dorsalPlantTime,dorsalShotProgress,dorsalTargetBearing,dorsalTurnEnd} from "./titan-dorsal.js";
+import {dorsalAimPose,dorsalAimRays,dorsalAttack,dorsalBow,dorsalCameraLead,dorsalCharge,dorsalCombatCameraLead,dorsalCooldown,dorsalFan,
+  dorsalFinPower,dorsalFrontDistance,dorsalOrigin,dorsalPlantTime,dorsalPursuit,dorsalShotProgress,dorsalTurnEnd} from "./titan-dorsal.js";
 import {beginTitanAttack,chooseTitanAttack,createTitanTactics,finishTitanAttack,groundTitanMovement,
   noticeTitanMelee,titanGuard,titanGuardPhase,titanGuardPose,tryTitanGuard} from "./titan-tactics.js";
 
@@ -38,6 +38,7 @@ const TITAN_DAMAGE={
   tail:{flight:13,giant:10},
   rush:{giant:12},
   breath:{flight:17,giant:14},
+  dorsal:{giant:12,flight:12,followUp:4},
   body:7
 };
 const battleSpawn=[220,255,-345],arrivalRange=610,arrivalLength=1.62,submergedDepth=184;
@@ -104,12 +105,12 @@ const inBattle=()=>mission.phase==="combat";
 const contactActive=()=>cityActive()||mission.phase==="arrival"||inBattle();
 const titanVisible=()=>contactActive()&&(titan.dead<0||time-titan.dead<TITAN_DEFEAT.vanish);
 const aircraftActive=()=>flying&&giant.phase==="flight"&&!flightEmergency&&!won&&titan.dead<0;
-const canLaunchMissile=()=>aircraftActive()&&!dorsalFiring();
+const canLaunchMissile=()=>aircraftActive()&&!dorsalLocksPlayer();
 const afterburnerActive=()=>canLaunchMissile()&&(input.keys.has(flightBoostKey)||input.left||input.boosts.size>0);
 const missileCooldownLeft=()=>clamp(airShotAt+flightConfig.missileCooldown-time,0,flightConfig.missileCooldown);
 const armed=()=>inBattle()&&aircraftActive();
 const airDamageable=()=>canLaunchMissile()&&(inBattle()||mission.phase==="transit"||mission.phase==="arrival");
-const canTransform=()=>armed()&&!dorsalFiring()&&!sortieLight&&flight.hp>0&&flight.hp<=AIRFRAME_HP*lightSortie.healthThreshold;
+const canTransform=()=>armed()&&!dorsalLocksPlayer()&&!sortieLight&&flight.hp>0&&flight.hp<=AIRFRAME_HP*lightSortie.healthThreshold;
 const giantTimeLeft=()=>giant.phase==="giant"&&sortieLight?.expiresAt!=null&&titan.dead<0?
   clamp(sortieLight.expiresAt-time,0,lightSortie.seconds):null;
 const giantTimeCritical=()=>{const left=giantTimeLeft();return left!==null&&left<=lightSortie.warning;};
@@ -248,11 +249,12 @@ function dorsalCameraScene(){
   const attack=titan.attack,rig=titan.rig;
   if(!flying||flightEmergency||titan.dead>=0||attack?.spec.kind!=="dorsal"||!rig.finTips||
     giant.phase==="down")return null;
-  const phase=phaseOf(attack);
-  if(phase < -dorsalCameraLead||phase>=attack.spec.strike)return null;
+  const phase=phaseOf(attack),lead=attack.raid?dorsalCameraLead:dorsalCombatCameraLead;
+  if(phase < -lead||phase>=attack.spec.strike)return null;
   const low=rig.finTips[0],high=rig.finTips.at(-1);
   const focus=blend(blend(low,high,.49),rig.mouth,.18);
-  return {attack,phase,duration:attack.spec.strike,position:titan.base,yaw:titan.yaw,focus,
+  const player=attack.raid?null:attack.ground?add(giant.p,[0,66,0]):flight.p;
+  return {attack,phase,lead,duration:attack.spec.strike,position:titan.base,yaw:titan.yaw,focus,player,
     subjects:[low,rig.finTips[2],high,rig.mouth],city:cityActive(),aspect:frameWidth>1?frameWidth/frameHeight:16/9};
 }
 function desiredCamera(){
@@ -356,7 +358,7 @@ function updateCamera(dt,flightStart,giantStart){
   camera={eye,forward,right,up:cross(forward,right),lens};
 }
 function cycle(){
-  if(!aircraftActive()||dorsalFiring())return;
+  if(!aircraftActive()||dorsalLocksPlayer())return;
   transition={t:0,from:mode,origin:camera,offset:sub(camera.eye,flight.p)};
   mode=(mode+1)%3;
   if(mode===0)overheadAltitude=flight.p[1];
@@ -679,7 +681,7 @@ function assistCandidate(view,manualDir,manualPitch,core,retained){
 function updateMissileAssist(dt){
   const state=missileAssist,config=flightConfig.missileAssist;
   let target=null;
-  if(armed()&&!dorsalFiring()&&titan.rig&&(!transition||transition.t>.82)){
+  if(armed()&&!dorsalLocksPlayer()&&titan.rig&&(!transition||transition.t>.82)){
     const view=flightView(),manualDir=unit(sub(manualMissileSight(view),view.eye));
     const manualPitch=Math.asin(clamp(manualDir[1],-1,1));
     if(state.core>=0)target=assistCandidate(view,manualDir,manualPitch,state.core,true);
@@ -826,7 +828,7 @@ function gunTick(dt){
       gunHits.push({p,kind,t:time,top:shot.top,seed:Math.random()*TAU});
       if(car)destroyCar(car);
       else if(hitTitan){
-        if(titan.dead<0&&!dorsalFiring())soundEvent("gunTitanHit");
+        if(titan.dead<0&&!dorsalLocksPlayer())soundEvent("gunTitanHit");
         hurtTitan(flightConfig.gunDamage,p);
       }
       else if(surface.building)cityDamage.hitBuilding(surface.building,p,3.4,time,false);
@@ -1044,33 +1046,66 @@ function plantDorsalFeet(t,stance,age,drift){
   t.stepPhase=0;
 }
 const dorsalSteps=[0,.34,.68,1.02,1.36,1.71,2.06];
-function groundDorsalTurn(t,attack,age,dt){
-  if(age>=dorsalTurnEnd)return 0;
-  const dx=giant.p[0]-t.base[0],dz=giant.p[2]-t.base[2];
+function combatDorsalTurn(t,attack,age,dt){
+  if(t.attack!==attack)return 0;
+  const profile=attack.ground?dorsalPursuit.ground:dorsalPursuit.air;
+  const active=age-attack.spec.wind;
+  const lead=profile.lead+Math.max(0,-active)*.86;
+  const subject=attack.ground?giantBreathTarget():add(flight.p,mul(jetAxes().forward,flight.speed*lead));
+  if(age>=dorsalTurnEnd)attack.dorsalTarget??=subject;
+  // Keep the first volley telegraphed. Subsequent tracking starts after
+  // launch and keeps a short lag so a quick change of direction works.
+  if(active>.30){
+    const drift=sub(subject,attack.dorsalTarget);
+    const amount=Math.min(response(profile.settle,dt),profile.targetSpeed*dt/Math.max(.001,Math.hypot(...drift)));
+    attack.dorsalTarget=add(attack.dorsalTarget,mul(drift,amount));
+  }
+  const target=attack.dorsalTarget??subject;
+  const [dx,,dz]=sub(target,t.base),distance=Math.hypot(dx,dz);
+  const heading=Math.atan2(dx,dz);
   const frame=axes(t.yaw,0);
-  const emitter=sub(dorsalOrigin(t.rig,dorsalAimRay)??t.base,t.base);
-  const bearing=dorsalTargetBearing(Math.hypot(dx,dz),dot(emitter,frame.right),dot(emitter,frame.forward));
-  const desired=Math.atan2(dx,dz)-bearing;
-  let error=angle(desired-t.yaw);
+  let best=null;
+  for(const index of dorsalAimRays){
+    const from=dorsalOrigin(t.rig,index)??t.base;
+    const offset=sub(from,t.base);
+    const {pitch,bearing,miss}=dorsalAimPose(index,distance,dot(offset,frame.right),dot(offset,frame.forward),target[1]-from[1]);
+    const turn=angle(heading-bearing-t.yaw);
+    const switchCost=attack.dorsalAim!==undefined&&attack.dorsalAim!==index ? .065 : 0;
+    const spent=attack.dorsalContacts?.has(index) ? .08 : 0;
+    const score=2.4*Math.abs(miss)+.085*Math.abs(turn)+.09*Math.abs(pitch)+switchCost+spent;
+    if(!best||score<best.score)best={index,pitch,turn,score};
+  }
+  attack.dorsalAim=best.index;
+  const oldPitch=attack.dorsalPitch??0;
+  const maxPitchStep=profile.pitchRate*dt*smooth(dorsalPlantTime,1.02,age);
+  attack.dorsalPitch=oldPitch+clamp((best.pitch-oldPitch)*response(8,dt),-maxPitchStep,maxPitchStep);
+  let error=best.turn;
   if(Math.abs(error)>PI-.075&&age<.35)error=attack.side*Math.abs(error);
-  const pace=3.05*smooth(0,.18,age)*(1-smooth(1.40,dorsalTurnEnd,age));
+  const windTurn=3.05*smooth(0,.18,age)*(1-smooth(1.40,dorsalTurnEnd,age));
+  const pace=windTurn+profile.turn*smooth(.12,.75,active);
   return clamp(error,-pace*dt,pace*dt);
 }
-function plantGroundDorsalFeet(t,attack,age){
-  const step=dorsalSteps.findLastIndex(at=>age>=at);
+function plantCombatDorsalFeet(t,attack,age,travel,dt){
+  const firing=age>=attack.spec.wind&&age<attack.spec.wind+attack.spec.strike;
+  const cadence=.46;
+  const step=firing?dorsalSteps.length-1+Math.floor((age-attack.spec.wind)/cadence):
+    dorsalSteps.findLastIndex(at=>age>=at);
   t.stepPhase=0;
-  if(step<0||step>=dorsalSteps.length-1){t.walk=0;return;}
+  if(step<0||!firing&&step>=dorsalSteps.length-1){t.walk=0;return;}
   const index=(step+Number(attack.side<0))%2,side=index===0?-1:1,foot=t.feet[index];
   t.swingFoot=index;
   if(attack.dorsalStep!==step){
     attack.dorsalStep=step;foot.start=foot.p.slice();foot.startYaw=foot.yaw;
     foot.goal=foot.p.slice();foot.goalYaw=foot.yaw;attack.dorsalStepLanded=false;
   }
-  const start=dorsalSteps[step],end=dorsalSteps[step+1];
+  const start=firing?attack.spec.wind+(step-dorsalSteps.length+1)*cadence:dorsalSteps[step];
+  const end=firing?Math.min(start+cadence,attack.spec.wind+attack.spec.strike):dorsalSteps[step+1];
   const k=smooth(start,end-.045,age);
   if(k<1){
-    const landingYaw=t.yaw+t.turnRate*clamp(dorsalTurnEnd-age,0,.16)*(1-k);
-    foot.goal=plantedFoot(t.base,landingYaw,side);
+    const lookAhead=clamp((firing?end:dorsalTurnEnd)-age,0,.16)*(1-k);
+    const landingYaw=t.yaw+t.turnRate*lookAhead;
+    const landingBase=firing?add(t.base,mul(travel,lookAhead/dt)):t.base;
+    foot.goal=plantedFoot(landingBase,landingYaw,side);
     foot.goalYaw=landingYaw;
   }
   const before=sub(foot.start,t.base),after=sub(foot.goal,t.base);
@@ -1082,10 +1117,11 @@ function plantGroundDorsalFeet(t,attack,age){
   foot.yaw=angle(foot.startYaw+angle(foot.goalYaw-foot.startYaw)*k);
   if(k>=1&&!attack.dorsalStepLanded){
     attack.dorsalStepLanded=true;
-    if(Math.abs(arc)>.17)titanFootfall(foot.p);
+    if(Math.abs(arc)>.17||Math.hypot(foot.p[0]-foot.start[0],foot.p[2]-foot.start[2])>3)titanFootfall(foot.p);
   }
   t.stride=(index+k)*PI;
-  t.walk=.42*smooth(.10,1.95,Math.abs(t.turnRate))*(1-smooth(1.40,1.88,age));
+  t.walk=firing?.33*smooth(0,18,t.speed)+.27*smooth(.10,1.15,Math.abs(t.turnRate)):
+    .42*smooth(.10,1.95,Math.abs(t.turnRate))*(1-smooth(1.40,1.88,age));
 }
 function plantTurningFeet(t,attack,phase){
   const lead=attack.side>0?0:1,baseYaw=attack.turnFrom;
@@ -1129,7 +1165,8 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
   const turnPhase=turning?phaseOf(turning):0;
   const release=t.releasing;
   const dorsal=spec?.kind==="dorsal"?t.attack:!spec&&release?.attack.spec.kind==="dorsal"&&time-release.at<release.duration?release.attack:null;
-  const age=dorsal?time-dorsal.start:0,stance=dorsal&&!dorsal.ground?dorsalFooting(t,dorsal):null;
+  const age=dorsal?time-dorsal.start:0,stance=dorsal?.raid?dorsalFooting(t,dorsal):null;
+  const combatDorsal=dorsal&&!dorsal.raid;
   const onFoot=giant.phase!=="flight";
   const airBreath=!onFoot&&spec?.kind==="breath";
   const trackingAircraft=airBreath&&!t.attack.raid;
@@ -1153,7 +1190,7 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
     plan?.turn??(spec ? .36 : mix(.96,1.28,1-urgency));
   const error=angle(goal-t.yaw);
   const yawStep=turning?angle(turning.turnFrom+turning.side*tailTurn(turnPhase)-t.yaw):
-    dorsal?.ground?groundDorsalTurn(t,dorsal,age,dt):
+    combatDorsal?combatDorsalTurn(t,dorsal,age,dt):
     stance?angle(stance.startYaw+stance.turn*smooth(0,dorsalPlantTime,age)-t.yaw):
     clamp(error,-turnRate*dt,turnRate*dt);
   t.turnRate=mix(t.turnRate,yawStep/dt,1-Math.exp(-dt*3.8));
@@ -1170,9 +1207,14 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
   const pace=(marchSpeed??plan?.speed??brisk*attackPace*nearPace)*pivotSpeed;
   const targetSpeed=pace*turnDrag*recoil*(1-.24*smooth(.32,1.15,Math.abs(slope)))*(objective&&marchSpeed===null?.36:1);
   const speedRate=rushing?(targetSpeed<t.speed?15:13):plan&&targetSpeed<t.speed?9:3.1;
-  t.speed=dorsal||turning?0:mix(t.speed,targetSpeed,response(speedRate,dt));
+  const dorsalPhase=combatDorsal&&t.attack===dorsal?phaseOf(dorsal):-1;
+  const chasing=dorsalPhase>=0&&dorsalPhase<dorsal.spec.strike&&dorsal.dorsalTarget;
+  const chaseSpeed=chasing?(dorsal.ground?dorsalPursuit.ground:dorsalPursuit.air).stepSpeed*
+    smooth(130,300,dist)*smooth(.06,.56,dorsalPhase):0;
+  t.speed=dorsal?chaseSpeed:turning?0:mix(t.speed,targetSpeed,response(speedRate,dt));
+  const [moveX,,moveZ]=chasing?unit([dorsal.dorsalTarget[0]-t.base[0],0,dorsal.dorsalTarget[2]-t.base[2]]):[fx,0,fz];
   const slide=t.knock??[0,0,0];
-  const nextX=t.base[0]+(fx*t.speed+slide[0])*dt,nextZ=t.base[2]+(fz*t.speed+slide[2])*dt;
+  const nextX=t.base[0]+(moveX*t.speed+slide[0])*dt,nextZ=t.base[2]+(moveZ*t.speed+slide[2])*dt;
   if(!rushing&&cityActive()&&time>=nextCityContact&&(t.speed>9||Math.hypot(slide[0],slide[2])>20)){
     nextCityContact=time+(breakingCity?.43:.53);
     const shoulder=[previous[0],previous[1]+(breakingCity?26:59),previous[2]];
@@ -1208,8 +1250,8 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
   for(const foot of t.feet)foot.pitch=0;
   if(turning){
     plantTurningFeet(t,turning,turnPhase);
-  }else if(dorsal?.ground){
-    plantGroundDorsalFeet(t,dorsal,age);
+  }else if(combatDorsal){
+    plantCombatDorsalFeet(t,dorsal,age,travel,dt);
   }else if(stance){
     plantDorsalFeet(t,stance,age,[t.base[0]-previous[0],0,t.base[2]-previous[2]]);
   }else if(Math.hypot(slide[0],slide[2])>12){
@@ -1317,6 +1359,7 @@ function dorsalFiring(){
   const phase=phaseOf(attack);
   return phase>=0&&phase<attack.spec.strike;
 }
+const dorsalLocksPlayer=()=>dorsalFiring()&&Boolean(titan.attack.raid);
 function sweepAngle(side,k){
   return side*mix(-.93,1.58,smooth(0,1,k));
 }
@@ -1345,7 +1388,8 @@ function titanPose(t,time){
   const rush=a?.spec.kind==="rush"?rushMotion(phase,a.rushHitPhase,a.rushStopped):null;
   const lean=rush?(.11*rush.load+.19*rush.drive-.075*rush.brake)*strength:0;
   const guard=titanGuardPose(t,time);
-  const frame=axes(yaw,t.terrainPitch+.35*recoil+.19*rear-.26*bow-.08*guard-lean,(a?.side??0)*.075*tailLoad);
+  const dorsalPitch=strength*(a?.dorsalPitch??0);
+  const frame=axes(yaw,t.terrainPitch+.35*recoil+.19*rear-.26*bow-.08*guard-lean+dorsalPitch,(a?.side??0)*.075*tailLoad);
   const to=p=>add(t.base,local(p,frame));
   const list=[], limbs=[];
   const addPart=(mesh,pos,b=frame,size=1,energy=0)=>{
@@ -1398,13 +1442,13 @@ function titanPose(t,time){
   const headYaw=yaw+clamp(angle(attackYaw-yaw),-headTurn,headTurn);
   const raidPose=raidBreath?strength*smooth(0,.36,time-a.start):0;
   const aimedPitch=raidBreath?Math.asin(clamp(a.dir[1],-.82,.85)):0;
-  const headPitch=mix(breathPitch+.42*rear+.26*recoil,aimedPitch,raidPose)-.83*bow-.14*guard-.8*lean;
+  const headPitch=mix(breathPitch+.42*rear+.26*recoil,aimedPitch,raidPose)-.83*bow-.14*guard-.8*lean+dorsalPitch;
   const head=axes(headYaw,headPitch);
   const skull=add(to([0,131+bob,6]),local([0,24+raised*5,8],
     raidPose>0?axes(yaw+angle(headYaw-yaw)*.32*raidPose,headPitch*.36*raidPose):frame));
   const opened=.07+raised*.38+(breathing?.28*strength:0)+Math.max(0,Math.sin(time*2.7))*.08+.28*rear;
   const jawPosition=add(skull,local([0,-4,-2],head));
-  const jawAxes=axes(headYaw,breathPitch-opened+raidPose*(headPitch-breathPitch)-.83*bow);
+  const jawAxes=axes(headYaw,breathPitch-opened+raidPose*(headPitch-breathPitch-dorsalPitch)-.83*bow+dorsalPitch);
   addPart("head",skull,head,1,.47+raised*.53);
   addPart("jaw",jawPosition,jawAxes);
   const mouth=add(skull,local([0,-6,34],head));
@@ -1640,7 +1684,7 @@ function tickTitanDetonation(motion,previousOrbs){
   if(age>=resultAt&&!won){won=true;resetButtons();soundEvent("victory");}
 }
 function hurtTitan(amount,p,{missile=false,guarded=false}={}){
-  if(titan.dead>=0||dorsalFiring())return;
+  if(titan.dead>=0||dorsalLocksPlayer())return;
   if(!guarded&&time-(titan.lastWound??-Infinity)>.34)titan.lastWound=time;
   if(canLaunchMissile()){
     if(!inBattle()&&tokyoSortie)openCityEngagement();
@@ -1837,13 +1881,13 @@ function crashTick(dt){
     failed=true;soundEvent("failure");
   }
 }
-const giantGuarding=()=>groundCombat()&&!dorsalFiring()&&groundForm.isGuarding(input);
-const canStrikeOnFoot=()=>groundCombat()&&!dorsalFiring()&&!giant.reaction&&!giant.forwardRoll&&!giant.throwing&&!giantGuarding();
+const giantGuarding=()=>groundCombat()&&!dorsalLocksPlayer()&&groundForm.isGuarding(input);
+const canStrikeOnFoot=()=>groundCombat()&&!dorsalLocksPlayer()&&!giant.reaction&&!giant.forwardRoll&&!giant.throwing&&!giantGuarding();
 function giantForwardTap(stamp){
-  if(groundCombat()&&!dorsalFiring()&&!giantGuarding()&&groundForm.tapForward(time,stamp))soundEvent("giantForwardRoll");
+  if(groundCombat()&&!dorsalLocksPlayer()&&!giantGuarding()&&groundForm.tapForward(time,stamp))soundEvent("giantForwardRoll");
 }
 function giantPunch(){
-  if(dorsalFiring())return;
+  if(dorsalLocksPlayer())return;
   if(giant.clash&&groundCombat()){
     if(time-giant.clashTap>=.067){giant.clashTap=time;giant.pressure=Math.min(1,giant.pressure+.23);soundEvent("clash");}
     return;
@@ -1917,7 +1961,7 @@ function showGiantShield(){
   giant.guardUntil=time+giantCombat.guard.duration;
 }
 function giantHit(amount,source,contact=null,toss=false,impulse=null){
-  if(dorsalFiring())return false;
+  if(dorsalLocksPlayer())return false;
   if(giantGuarding()){
     showGiantShield();
     if(time-giant.guardHit>.17){giant.guardHit=time;soundEvent("shield");giantCamera.impact(.29);}
@@ -2662,10 +2706,43 @@ function shatterNearbyWindows(t){
     disaster.shatter(hit.building,q,time+Math.hypot(...sub(q,p))/760);
   }
 }
+function hitPlayerWithDorsalRay(attack,ray){
+  if(attack.raid)return;
+  const consumed=attack.dorsalContacts??=new Set();
+  const canDamage=consumed.size<2&&!consumed.has(ray.index)&&time>=(attack.nextDorsalHit??0);
+  const damage=TITAN_DAMAGE.dorsal;
+  const amount=consumed.size?damage.followUp:attack.ground?damage.giant:damage.flight;
+
+  if(attack.ground){
+    if(!groundCombat())return;
+    const guarding=giantGuarding();
+    if(!canDamage&&!guarding)return;
+    const contact=giantStrikeContact(ray.from,ray.end,[27,64,100],ray.r+13);
+    if(!contact)return;
+    if(guarding){
+      if(canDamage&&giantHit(amount,ray.from,contact)){
+        attack.blocked=true;
+        consumed.add(ray.index);
+        attack.nextDorsalHit=time+.90;
+      }
+      showGiantShield();
+      ray.end=contact.point;
+      ray.blocked=true;
+      ray.advancing=0;
+      return;
+    }
+    if(!giantHit(amount,ray.from,contact))return;
+  }else{
+    if(!canDamage||distanceToSegment(flight.p,ray.from,ray.end)>=ray.r+9||!struck(amount))return;
+  }
+  consumed.add(ray.index);
+  attack.nextDorsalHit=time+(attack.ground?.90:2.1);
+  attack.hit=true;
+}
 function dorsalVolleyTick(a,phase){
   const t=titan,sockets=t.rig.finTips;
   if(!sockets||phase<0||phase>=a.spec.strike)return;
-  const orientation=axes(t.yaw,0);
+  const orientation=axes(t.yaw,a.dorsalPitch??0);
   a.cityHits??=new Set();
   a.dorsalImpacts??=dorsalFan.map(()=>0);
   const scan=cityActive()&&a.cityHits.size<42&&time>=(a.nextDorsalImpact??0);
@@ -2683,15 +2760,17 @@ function dorsalVolleyTick(a,phase){
     if(phase<delay)continue;
     const from=dorsalOrigin(t.rig,i);
     const age=phase-delay,progress=dorsalShotProgress(phase,delay);
-    const direction=local(localDirection,orientation);
+    const direction=unit(local(localDirection,orientation));
     const limit=cityActive()?cityBreathReach(from,direction,a.spec.range):surfaceRay(from,direction,a.spec.range);
     const length=Math.min(limit,dorsalFrontDistance(age)),end=add(from,mul(direction,length));
     const r=4.4+(i%3)*.50;
     const ray={from,end,r,index:i,active:true,piercing:true,age,
       advancing:1-smooth(.82,1,length/Math.max(1,limit)),
       opacity:(.46+.51*smooth(0,.17,age))*(1-.82*smooth(.78,1,progress))};
+    hitPlayerWithDorsalRay(a,ray);
+    if(t.attack!==a)return;
     dorsalRays.push(ray);
-    if(scan&&length>=limit-.01&&end[1]<=TOKYO.grade+1){
+    if(scan&&!ray.blocked&&length>=limit-.01&&end[1]<=TOKYO.grade+1){
       a.groundScars??=new Set();
       if(!a.groundScars.has(i)){a.groundScars.add(i);streetImpact(end,23,"beam");}
     }
@@ -3101,24 +3180,32 @@ function sweepPoint(a,k){
  }
  function tick(dt){
    if(hitPause>0){hitPause=Math.max(0,hitPause-dt);return;}
-   const wasHeld=dorsalFiring();
+   const wasHeld=dorsalLocksPlayer();
    time+=dt;
    if(cityActive()){
      disaster.update(dt,targetDistance(),inBattle(),giant.phase==="giant");
      traffic.advance(time,dt,titan.base,cityDamage,destroyCar);
    }
-   if(flightEmergency?.kind==="crash"){crashTick(dt);atomicCollapseTick();return;}
-   if(flightEmergency?.kind==="return"){returnToFlightTick(dt);atomicCollapseTick();return;}
+   if(flightEmergency?.kind==="crash"||flightEmergency?.kind==="return"){
+     if(flightEmergency.kind==="crash")crashTick(dt);
+     else returnToFlightTick(dt);
+     giantCamera.updateDorsal(camera,null,dt);
+     atomicCollapseTick();
+     return;
+   }
    const startedInFlight=giant.phase==="flight";
    const flightStart=startedInFlight?flight.p:null;
    const giantStart=giant.p;
-   const playerHeld=dorsalFiring();
+   const playerHeld=dorsalLocksPlayer();
    if(playerHeld)holdPlayerForVolley(dt,!wasHeld);
    const motion=startedInFlight&&!playerHeld?flightTick(dt):null;
    if(giant.phase==="transform")awakeningTick();
    if(giantTimeLeft()===0)beginGiantRetreat();
    titanTick(dt,motion,playerHeld);
-   if(flightEmergency?.kind==="crash")return;
+   if(flightEmergency?.kind==="crash"){
+     giantCamera.updateDorsal(camera,null,dt);
+     return;
+   }
    if(motion&&giant.phase==="flight")finishFlight(dt,motion);
    atomicCollapseTick();ordnanceTick(dt);gunTick(dt);releaseEnergyOrb();energyOrbsTick(dt);
    if(giant.phase!=="transform"||awakeningRevealed())updateCamera(dt,flightStart,giantStart);
@@ -3168,8 +3255,8 @@ function sweepPoint(a,k){
    get runwayRoll(){return runwayRoll()},get phaseAge(){return missionAge()},
    get targetDistance(){return targetDistance()},waypoint:mission.target,
    get camera(){return camera},get view(){return flightView()},get transition(){return transition},
-   get dorsalCamera(){return giantCamera.dorsalView(time)},
-   get dorsalFiring(){return dorsalFiring()},
+   get dorsalCamera(){return awakeningRevealed()?null:giantCamera.dorsalView(time)},
+   get dorsalFiring(){return dorsalFiring()},get dorsalLocksPlayer(){return dorsalLocksPlayer()},
    get shake(){return giantCamera.intensity},get playerHit(){return playerHit},get protection(){return protection},
    get airHitAt(){return airHitAt},get airShotAt(){return airShotAt},
    get giantDefeatFocus(){return giant.phase==="down"?giantDefeatFocus():null},

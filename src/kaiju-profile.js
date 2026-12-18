@@ -115,7 +115,8 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const guard=titanGuardPose(t,time);
   const travelSpeed=Math.hypot(t.velocity[0],t.velocity[2]);
   const runningLean=a?0:.057*smooth(72,165,travelSpeed);
-  const bodyPitch=t.terrainPitch+.22*reaction+.14*rear-.23*bow-.08*guard-chargeLean-runningLean;
+  const dorsalPitch=strength*(a?.dorsalPitch??0);
+  const bodyPitch=t.terrainPitch+.22*reaction+.14*rear-.23*bow-.08*guard-chargeLean-runningLean+dorsalPitch;
   const roll=(a?.side??0)*.12*tailLoad*(1-2*smooth(.08,.66,phase));
   const bodyYaw=yaw+.053*stride;
   const frame=axes(bodyYaw,bodyPitch,roll+.038*stride);
@@ -131,7 +132,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const airAim=breathing&&!a.ground?airBreathAngles(a.dir,bodyYaw):null;
   const aimedPitch=airAim?.pitch??clamp(commandedPitch-(a?.breathAim?0:.12),-.57,.61);
   const naturalPitch=t.terrainPitch*(1-aimWeight)+aimedPitch*aimWeight+.16*charge*(1-charge)+.56*rear+.34*reaction;
-  const pitch=mix(naturalPitch,commandedPitch,raidPose)-.66*bow-.14*guard-chargeLean*.84;
+  const pitch=mix(naturalPitch,commandedPitch,raidPose)-.66*bow-.14*guard-chargeLean*.84+dorsalPitch;
   const headYaw=airAim?bodyYaw+airAim.turn*aimWeight:yaw+clamp(angle(aim-yaw),-.72,.72);
   const neckYaw=angle(headYaw-yaw)*(airAim?1:raidPose);
   const neckPitch=(pitch-t.terrainPitch)*raidPose;
@@ -139,7 +140,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
     bodyPitch+.019*breath+.062*recoil+.21*reaction+.11*rear+.13*neckPitch-.19*bow,roll-.035*stride);
   const chestOrigin=to(sternum),upper=v=>add(chestOrigin,local(sub(v,sternum),chest));
   const neckFrame=axes(yaw+.19*turn-.035*stride+.31*neckYaw,
-    t.terrainPitch+.032*breath+.07*recoil+.39*neckPitch-.43*bow-chargeLean*.65,roll);
+    t.terrainPitch+.032*breath+.07*recoil+.39*neckPitch-.43*bow-chargeLean*.65+dorsalPitch,roll);
   const neckOrigin=upper(neckBase);
   const list=[{part:"body",p:body,b:frame},{part:"chest",p:chestOrigin,b:chest},{part:"neck",p:neckOrigin,b:neckFrame}],limbs=[],bodyColliders=[];
   const poseLink=(part,p,q)=>{

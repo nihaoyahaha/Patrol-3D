@@ -1,7 +1,6 @@
 import {add,angle,axes,blend,bone,clamp,cross,dot,local,mix,mul,smooth,sub,unit} from "./math.js";
 import {BRIDGE_Z,bridgeTop} from "./harbor-layout.js";
 import {ZEPERION_WIND,ZEPERION_RECOVERY} from "./zeperion.js";
-import {dorsalCameraLead} from "./titan-dorsal.js";
 
 const duelOffset=[0,0,0];
 
@@ -235,11 +234,19 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
   }
 
   function titanShotFrame(scene,placement,orbit=0){
-    const {position,yaw,subjects,focus,aspect}=scene;
+    const {position,yaw,subjects,player,aspect}=scene;
     const {bearing,radius,height}=placement;
     const azimuth=yaw+bearing+orbit;
     const eye=add(position,[Math.sin(azimuth)*radius,height,Math.cos(azimuth)*radius]);
     eye[1]=Math.max(eye[1],surfaceAt(eye[0],eye[2],7)+12);
+    let focus=scene.focus,playerLens=0;
+    if(player){
+      const basis=bone(eye,focus),depth=dot(sub(player,eye),basis.forward);
+      // The fins stay the main subject. Share the frame with the player
+      // when that can be done without turning away from the volley.
+      const shift=Math.min(.34,114/Math.max(1,Math.hypot(...sub(player,focus))))*smooth(20,130,depth);
+      focus=blend(focus,player,shift);
+    }
     const orientation=bone(eye,focus);
     let lens=.43;
     for(const p of subjects){
@@ -247,19 +254,32 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
       lens=Math.max(lens,Math.abs(dot(offset,orientation.right))/(depth*aspect*.68),
         Math.abs(dot(offset,orientation.up))/(depth*.69));
     }
-    return {eye,...orientation,lens};
+    if(player){
+      const offset=sub(player,eye),depth=dot(offset,orientation.forward);
+      const height=scene.attack.ground?66:12;
+      playerLens=depth>20?Math.max((Math.abs(dot(offset,orientation.right))+23)/(depth*aspect*.82),
+        (Math.abs(dot(offset,orientation.up))+height)/(depth*.77)):2.4;
+      lens=Math.max(lens,Math.min(.82,playerLens));
+    }
+    return {eye,...orientation,lens,focus,playerLens};
   }
 
   function findTitanPlacement(scene,normal,orbiting=false){
     const entry=sub(normal.eye,scene.position);
     const preferred=angle(Math.atan2(entry[0],entry[2])-scene.yaw)>=0?1:-1;
     let best=Infinity,placement;
-    for(const direction of [preferred,-preferred])for(const side of [1.88,2.22,1.52,2.62]){
-      for(const [radius,height] of [[252,134],[268,174],[306,199]]){
+    const bearings=scene.player?[1.88,2.22,2.62]:[1.88,2.22,1.52,2.62];
+    const distances=scene.player?[[287,144],[326,178],[370,210]]:[[252,134],[268,174],[306,199]];
+    for(const direction of [preferred,-preferred])for(const side of bearings){
+      for(const [radius,height] of distances){
         const candidate={bearing:direction*side,radius,height};
         const view=titanShotFrame(scene,candidate);
         let score=Math.abs(side-1.88)*1.9+(radius-252)*.036+(height-134)*.021+
           (direction===preferred?0:.8)+(view.eye[1]-scene.position[1]-height)*.19;
+        if(scene.player){
+          score+=Math.max(0,view.playerLens-.62)*12;
+          if(scene.city&&view.playerLens<1)score+=obstructions(view.eye,scene.player)*2;
+        }
         if(scene.city){
           for(const p of scene.subjects)score+=obstructions(view.eye,p)*4;
           score+=obstructions(view.eye,scene.focus)*8;
@@ -315,16 +335,27 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
       if(dorsal?.attack!==scene.attack){
         lastDorsalAttack=scene.attack;
         dorsal={attack:scene.attack,placement:findTitanPlacement(scene,normal,true),weight:0,exitAge:0,
-          entryPhase:Math.max(-dorsalCameraLead,scene.phase)};
+          entryPhase:Math.max(-scene.lead,scene.phase),yaw:scene.yaw};
       }
       const close=easeCamera((scene.phase+1.06)/.94),side=Math.sign(dorsal.placement.bearing);
       const progress=smooth(0,scene.duration,scene.phase);
       const approach=1-close;
       const {bearing,radius,height}=dorsal.placement;
       const placement={bearing:bearing+side*(approach*.22+progress*.14),radius:radius+approach*94,height:height+approach*50};
-      dorsal.target={...titanShotFrame(scene,placement),focus:scene.focus};
+      let target;
+      if(scene.player){
+        const follow=1-Math.exp(-dt*6);
+        dorsal.yaw+=angle(scene.yaw-dorsal.yaw)*follow;
+        target=titanShotFrame({...scene,yaw:dorsal.yaw},placement);
+        if(dorsal.target){
+          target.eye[1]=mix(dorsal.target.eye[1],target.eye[1],follow);
+          Object.assign(target,bone(target.eye,target.focus));
+          target.lens=mix(dorsal.target.lens,target.lens,follow);
+        }
+      }else target=titanShotFrame(scene,placement);
+      dorsal.target=target;
       const {entryPhase}=dorsal,elapsed=scene.phase-entryPhase;
-      const returnBlend=easeCamera((scene.duration-scene.phase)/.65);
+      const returnBlend=scene.attack.raid?easeCamera((scene.duration-scene.phase)/.65):1;
       dorsal.weight=easeCamera(elapsed/(-.09-entryPhase))*returnBlend;
       const look=easeCamera(elapsed/Math.max(.75,-.54-entryPhase))*returnBlend;
       dorsal.result=dorsalTravel(normal,dorsal.target,dorsal.weight,look,dorsal,dt);
@@ -343,7 +374,7 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
 
   function dorsalView(time){
     if(!dorsal?.weight)return null;
-    return {view:view(dorsal.result,time,false),weight:dorsal.weight};
+    return {view:view(dorsal.result,time,false),weight:dorsal.weight,combat:!dorsal.attack.raid};
   }
   return {frame,follow,view,updateDorsal,dorsalView,get intensity(){return intensity;},
     impact(strength){intensity=Math.max(intensity,strength);},

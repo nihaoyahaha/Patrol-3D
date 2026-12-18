@@ -123,11 +123,27 @@ async function publishAssets() {
 }
 
 const stylesheet = await emit("src/style.css", await source("src/style.css"));
+const fullscreen = await emit("src/fullscreen.js", await source("src/fullscreen.js"));
+const manifest = JSON.parse(await source("assets/patrol.webmanifest"));
+// The published manifest lives under static/assets, including on /patrol/ installs.
+manifest.start_url = manifest.scope = "../../";
+let touchIcon;
+for (const icon of manifest.icons) {
+  const file = posix.join("assets", icon.src);
+  const builtIcon = await emit(file, await source(file));
+  icon.src = "./" + posix.relative("static/assets", builtIcon.url.slice(2));
+  if (icon.sizes === "192x192") touchIcon = builtIcon.url;
+}
+// JSON keeps the manifest's media type recognized by existing Caddy configurations.
+const mobileApp = await emit("assets/patrol-app.json", Buffer.from(JSON.stringify(manifest)));
 const files = await publishAssets();
 const entry = await buildModule("src/web-entry.js");
 await emit("vendor/three/LICENSE.txt", await source("vendor/three/LICENSE"));
 const replaces = [
   ['./src/style.css', stylesheet.url],
+  ['./src/fullscreen.js', fullscreen.url],
+  ['./assets/patrol.webmanifest', mobileApp.url],
+  ['./assets/icons/patrol-192.png', touchIcon],
   ['<script type="importmap">', '<script type="application/json" id="patrol-assets">'],
   ['{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/addons/"}}',
     JSON.stringify(files).replaceAll("<", "\\u003c")],

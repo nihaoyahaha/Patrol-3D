@@ -156,7 +156,7 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
       // During the cutaway only remember held controls. Discrete moves and
       // double-taps must never queue an attack after control is returned.
       const held=sim.groundCombat?giantMoveKeyCodes.has(code):flightKeyCodes.has(code)||code===flightGunKey;
-      if(sim.dorsalFiring&&held&&!sim.flightEmergency){
+      if(sim.dorsalLocksPlayer&&held&&!sim.flightEmergency){
         event.preventDefault();
         if(!repeat)input.keys.add(code);
       }

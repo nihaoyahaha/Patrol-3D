@@ -9,7 +9,6 @@ import {flightConfig} from "./flight-config.js";
 import {bone,clamp} from "./math.js";
 import {TOKYO} from "./tokyo-layout.js";
 import {BREATH_LOCK,titanCue} from "./titan-cues.js";
-import {dorsalTurnEnd} from "./titan-dorsal.js";
 import {titanGuardPhase} from "./titan-tactics.js";
 import {lightSortie,transformationCue} from "./transformation.js";
 
@@ -91,7 +90,7 @@ function refresh(sim){
   const alive=sim.titan.dead<0,screenTouch=document.body.classList.contains("touch-screen");
   const air=sim.giant.phase==="flight",transforming=sim.giant.phase==="transform",ground=!air&&!transforming;
   const emergency=sim.flightEmergency,crashing=emergency?.kind==="crash";
-  const volleyLocked=sim.dorsalFiring;
+  const volleyLocked=sim.dorsalLocksPlayer;
   const returning=emergency?.kind==="return",retreating=sim.transformingUsed&&sim.giant.phase==="down";
   const {white}=transformationCue(Math.max(sim.awakeningAge,sim.returnAge));
   hide("light-flash",white<=0);
@@ -212,9 +211,15 @@ function refresh(sim){
   const cue=attack?titanCue(attack.spec.kind,phase,attack.ground):null;
   const recovering=sim.groundCombat&&sim.time<sim.titan.tactics.recoverUntil&&sim.titan.releasing?.attack.ground;
   const defense=sim.groundCombat?(screenTouch?"向下拖动防御":"按住 ← 防御"):"立即规避";
-  const dorsalWarning=volleyLocked?"背鳍齐射 · "+Math.max(.1,attack.spec.strike-phase).toFixed(1)+" 秒后恢复操控":attack?.spec.kind==="dorsal"&&phase<0?
-    (attack.ground&&phase<dorsalTurnEnd-attack.spec.wind?"转身蓄能":"背鳍蓄能")+" · "+
-    Math.max(.1,-phase).toFixed(1)+" 秒":"";
+  let dorsalWarning="";
+  if(attack?.spec.kind==="dorsal"){
+    const avoid=attack.ground?"变向或防御":"变向并改变高度";
+    if(volleyLocked)dorsalWarning="背鳍齐射 · "+Math.max(.1,attack.spec.strike-phase).toFixed(1)+" 秒后恢复操控";
+    else if(phase<0){
+      const charge=attack.raid?"背鳍蓄能":attack.dorsalTarget?"背鳍瞄准 · "+avoid:"转身蓄能";
+      dorsalWarning=charge+" · "+Math.max(.1,-phase).toFixed(1)+" 秒";
+    }else dorsalWarning="背鳍追扫 · "+avoid;
+  }
   const aimedAtAircraft=air&&attack?.spec.kind==="breath"&&!attack.raid;
   const flightBreathWarning=aimedAtAircraft?(phase<0?"原子吐息 · 瞄准战机":"原子吐息 · 立即规避"):"";
   const giantBreathWarning=sim.groundCombat&&attack?.ground&&attack.spec.kind==="breath"&&phase>=-BREATH_LOCK?
@@ -266,7 +271,7 @@ export const boot=(async ()=>{
   }
   ui["city-survey"].addEventListener("click",()=>{
     if(survey)toggleSurvey(null);
-    else if(!sim.won&&!sim.failed&&!sim.flightEmergency&&!sim.dorsalFiring){
+    else if(!sim.won&&!sim.failed&&!sim.flightEmergency&&!sim.dorsalLocksPlayer){
       if(canSeeCanyon())toggleSurvey("canyon");
       else if(sim.giantPractice)toggleSurvey("city");
     }
@@ -305,7 +310,7 @@ export const boot=(async ()=>{
     const canyon=canSeeCanyon();
     const touring=survey!==null;
     hide("city-survey",(!sim.giantPractice&&!canyon&&!touring)||sim.titan.dead>=0||sim.failed||sim.flightEmergency);
-    disable("city-survey",sim.dorsalFiring);
+    disable("city-survey",sim.dorsalLocksPlayer);
     const battleTop=ui["battle-top"];
     battleTop.classList.toggle("survey",touring);
     write("city-survey",touring?"返回战斗":canyon?"街谷镜头":"夜景巡览");
@@ -338,7 +343,7 @@ export const boot=(async ()=>{
     audio.tick(sim,survey===null,missileLocked);
     stats.lastFrame=elapsed;
   }
-  bindControls(ui.stage,ui,sim,()=>survey!==null||Boolean(sim.flightEmergency)||sim.dorsalFiring);
+  bindControls(ui.stage,ui,sim,()=>survey!==null||Boolean(sim.flightEmergency)||sim.dorsalLocksPlayer);
   window.addEventListener("keydown",unlockAudio);
   new ResizeObserver(resize).observe(ui.stage);
   ui.world.addEventListener("webglcontextlost",event=>{

@@ -9,7 +9,7 @@ const port=Number(process.argv[2]||4173);
 const host=process.argv.find(arg=>arg.startsWith("--host="))?.slice(7)??"127.0.0.1";
 const lan=host!=="127.0.0.1";
 const gameDirectories=new Set(["src","assets","vendor"]);
-const types={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".glb":"model/gltf-binary",".json":"application/json",".png":"image/png",".webp":"image/webp",".mp3":"audio/mpeg",".wav":"audio/wav",".md":"text/plain; charset=utf-8"};
+const types={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".glb":"model/gltf-binary",".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png",".webp":"image/webp",".mp3":"audio/mpeg",".wav":"audio/wav",".md":"text/plain; charset=utf-8"};
 const server=createServer(async (request,response)=>{
   if(!["GET","HEAD"].includes(request.method)){response.writeHead(405,{Allow:"GET, HEAD"}).end();return;}
   try{

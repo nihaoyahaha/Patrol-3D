@@ -1,11 +1,15 @@
-import {clamp,smooth} from "./math.js";
+import {angle,clamp,smooth} from "./math.js";
 
 export const dorsalAttack={kind:"dorsal",label:"背鳍齐射",wind:2.25,strike:3,range:1540,ceiling:850};
 export const dorsalCooldown=17.5;
 export const dorsalPlantTime=.56;
 export const dorsalTurnEnd=1.68;
 export const dorsalCameraLead=2.08;
-export const dorsalAimRay=6;
+export const dorsalCombatCameraLead=1.42;
+export const dorsalPursuit={
+  ground:{turn:.82,pitchRate:.63,settle:2.7,targetSpeed:36,stepSpeed:12,lead:0},
+  air:{turn:1.16,pitchRate:.78,settle:4.3,targetSpeed:150,stepSpeed:17,lead:.26}
+};
 // One emitter per reference arrow. Each entry gives the fallback fin, launch
 // delay, local direction, triangle vertex indices, and barycentric weights.
 const dorsalEmitters=[
@@ -30,14 +34,31 @@ export function dorsalOrigin(rig,index){
   return rig.dorsalOrigins?.[index]??rig.finTips?.[dorsalFan[index].fin];
 }
 
-// Line up the shallow right-hand ray by turning the entire kaiju before fire.
-export function dorsalTargetBearing(distance,ox,oz){
-  const {direction:[x,,z]}=dorsalFan[dorsalAimRay],length=Math.hypot(x,z);
-  const dx=x/length,dz=z/length;
+// These fixed rays cover the rear flank from street level to overhead.
+export const dorsalAimRays=[6,5,4,3,2,1];
+const maxBodyPitch=.32;
+
+function dorsalGroundLine(distance,ox,oz,x,z){
+  const length=Math.hypot(x,z),dx=x/length,dz=z/length;
   const along=ox*dx+oz*dz;
   const cross=ox*dz-oz*dx;
   const reach=Math.sqrt(Math.max(0,distance*distance-cross*cross))-along;
-  return Math.atan2(ox+dx*reach,oz+dz*reach);
+  return {reach,bearing:Math.atan2(ox+dx*reach,oz+dz*reach)};
+}
+
+// Solve for the body's pose that lines up an existing ray with the target.
+// The chosen ray is just a reference for rotating the entire fan together.
+export function dorsalAimPose(index,distance,ox,oz,dy){
+  const [x,y,z]=dorsalFan[index].direction;
+  const {reach}=dorsalGroundLine(distance,ox,oz,x,z);
+  const elevation=Math.atan2(dy,Math.max(1,reach));
+  const pitch=clamp(angle(Math.PI-Math.asin(clamp(Math.sin(elevation)/Math.hypot(y,z),-1,1))-
+    Math.atan2(y,z)),-maxBodyPitch,maxBodyPitch);
+  const sin=Math.sin(pitch),cos=Math.cos(pitch);
+  const tiltedY=y*cos+z*sin,tiltedZ=z*cos-y*sin;
+  const ground=dorsalGroundLine(distance,ox,oz,x,tiltedZ);
+  const miss=Math.atan2(tiltedY,Math.hypot(x,tiltedZ))-Math.atan2(dy,Math.max(1,ground.reach));
+  return {pitch,bearing:ground.bearing,miss};
 }
 
 export function dorsalCharge(age){

@@ -1,7 +1,7 @@
 :root{color-scheme:dark;--ink:#0e121a;--panel:#161d27;--line:#303949;--warm:#ffcb9c;--text:#eae4df;--muted:#a0acbc;--cyan:#aaf3eb;--font:"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;--digits:Consolas,"Courier New",var(--font)}
 *{box-sizing:border-box}body{margin:0;font:13px var(--font);background:var(--ink);color:var(--text);overscroll-behavior:none}[hidden]{display:none!important}
 button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}button:disabled{cursor:default}
-.shell{height:100dvh;min-height:330px;max-width:2200px;padding:0 clamp(9px,2vw,30px);margin:auto;display:grid;grid-template-rows:62px minmax(0,1fr) 66px}
+.shell{height:100vh;height:100dvh;min-height:330px;max-width:2200px;padding:0 clamp(9px,2vw,30px);margin:auto;display:grid;grid-template-rows:62px minmax(0,1fr) 66px}
 .masthead,.statusbar,.brand,.sector,.weapons,.controls,.weapon,.utility{display:flex;align-items:center}
 .masthead,.statusbar{justify-content:space-between;gap:16px}.brand{gap:11px;letter-spacing:.17em;font-size:21px;white-space:nowrap}.brand strong{font-weight:700}
 .session-actions{display:flex;align-items:center;gap:7px}
@@ -36,7 +36,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
   border-color: #f6bd8370;
 }
 .title-screen .insignia svg { width: 25px; height: 25px; }
-.title-screen #sound {
+.title-screen :is(#sound,#fullscreen) {
   min-height: 40px;
   padding-inline: 14px;
   border-color: #c6d8e358;
@@ -45,7 +45,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
   font-size: 12px;
   pointer-events: auto;
 }
-.title-screen #sound:hover { background: #263443; }
+.title-screen :is(#sound,#fullscreen):hover { background: #263443; }
 .title-screen :is(.brand strong, .sector, #giant-practice, #base-sortie, .framing, .statusbar) { display: none; }
 .title-screen #stage { height: 100%; border: 0; touch-action: pan-y; }
 .title-screen #stage canvas { visibility: hidden; }
@@ -459,4 +459,44 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
 @media (max-width: 460px) and (orientation: portrait) {
   .touch-screen .touch.ground { display: grid; grid-template-columns: repeat(2, minmax(56px, 1fr)); }
   .touch-screen .touch-hint { line-height: 1.35; }
+}
+
+#fullscreen { justify-content: center; min-width: 42px; }
+#fullscreen svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.35; }
+#fullscreen path:nth-child(2), .shell[data-screen-mode] #fullscreen path:first-child { display: none; }
+.shell[data-screen-mode] #fullscreen path:nth-child(2) { display: block; }
+.shell[data-screen-mode] #fullscreen { border-color: #67a9ad; color: var(--cyan); }
+.patrol-immersive { overflow: hidden; }
+.shell:is([data-screen-mode="immersive"], [data-screen-mode="app"]) {
+  position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh;
+  min-height: 0; max-width: none; margin: 0;
+}
+.shell[data-screen-mode]:not(.title-screen) {
+  max-width: none;
+  min-height: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.shell[data-screen-mode]:not(.title-screen) .masthead,
+.shell[data-screen-mode] .statusbar { padding-inline: clamp(9px,2vw,30px); }
+.shell[data-screen-mode]:not(.title-screen) #stage { border-inline: 0; }
+.touch-screen .shell[data-screen-mode]:not(.title-screen) { grid-template-rows: 49px minmax(0,1fr); }
+.touch-screen .shell[data-screen-mode] .statusbar { display: none; }
+#fullscreen-help {
+  position: absolute; z-index: 12; top: max(54px, calc(env(safe-area-inset-top) + 49px));
+  right: max(10px, env(safe-area-inset-right)); width: min(328px, calc(100% - 20px));
+  padding: 12px; border: 1px solid #526274; background: #131c29f5;
+  box-shadow: 0 8px 24px #0007;
+}
+#fullscreen-help strong { color: var(--cyan); }
+#fullscreen-help p { margin: 6px 0 10px; line-height: 1.5; color: var(--text); }
+#fullscreen-help div { display: flex; justify-content: flex-end; gap: 6px; }
+#fullscreen-help button { min-height: 40px; }
+@media (max-width: 560px) {
+  #fullscreen span { display: none; }
+}
+@media (max-width: 365px) {
+  .masthead .brand strong { display: none; }
+}
+@media (any-pointer: coarse) {
+  #fullscreen { min-width: 44px; min-height: 44px; touch-action: manipulation; }
 }

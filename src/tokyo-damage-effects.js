@@ -51,6 +51,9 @@ export function createTokyoDamageLook(streetHeat){
       const subjects=victory?titan.detonation.lobes.map(({p})=>p):
         dorsal?[...(titan.rig.finTips??[]),titan.rig.mouth]:fallen?[fallen]:[[hero.p[0],hero.p[1]+61*hero.scale,hero.p[2]],
         [hero.p[0],hero.p[1]+111*hero.scale,hero.p[2]]];
+      if(dorsal&&sim.dorsalCamera?.combat){
+        subjects.unshift(hero.phase==="flight"?sim.flight.p:[hero.p[0],hero.p[1]+67,hero.p[2]]);
+      }
       const duel=!dorsal&&!victory&&!portrait&&hero.phase==="giant"&&titan.dead<0;
       if(duel||portrait)subjects.push([hero.p[0],hero.p[1]+15,hero.p[2]]);
       if(duel&&feet?.length&&!hero.air)subjects.push(...feet);
@@ -872,8 +875,12 @@ export function createTokyoFire(root){
       target.rx=rx/depth;target.ry=ry/depth;target.fade=fade;
     }
     if(tracking==="dorsal"){
-      const tips=sim.titan.rig.finTips;
-      if(tips?.length)track(tips[Math.floor(tips.length/2)],0,46,51,.985*smooth(.22,.82,sim.dorsalCamera.weight));
+      const tips=sim.titan.rig.finTips,shot=sim.dorsalCamera;
+      if(tips?.length)track(tips[Math.floor(tips.length/2)],0,46,51,.985*smooth(.22,.82,shot.weight));
+      if(shot.combat){
+        if(sim.giant.phase==="flight")track(sim.flight.p,0,21,17,.85);
+        else track(sim.giant.p,61*sim.giant.scale,32,60,.94);
+      }
     }else if(tracking==="victory"){
       track(sim.titan.base,74,72,70,.85);
     }else{
