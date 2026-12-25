@@ -1318,7 +1318,7 @@ export function createTokyoCity(scene,runwayLight){
         color:item.piercing?0xa849ff:item.hot?0xff7950:0x59bfff,power:108000});
     }
     const dorsal=sim.titan.attack?.spec.kind==="dorsal"?sim.dorsalRays.find(ray=>ray.active):null;
-    if(dorsal)events.push({p:dorsal.from,color:0xd381ff,power:96000});
+    if(dorsal)events.push({p:dorsal.from,color:sim.titan.abyss.active?0x54dfff:0xd381ff,power:96000});
     if(sim.giant.clash)events.unshift({p:sim.giant.clash,color:0xc1a1ff,power:204000});
     for(let i=sim.cityFlashes.length-1;i>=0;i--){
       const e=sim.cityFlashes[i],k=1-smooth(.035,e.life,sim.time-e.t);

@@ -220,6 +220,16 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
   --bar-origin: right;
   grid-column: 3;
 }
+.fighter-health--abyss {
+  --hp-ink: #dcfcff;
+  --hp-core: #389cdf;
+  --hp-edge: #71edff;
+  --hp-shadow: #303882;
+}
+.fighter-health--abyss .health-lag { background: #c0ebff; }
+.fighter-health--boss.fighter-health--abyss .health-caption {
+  background: linear-gradient(270deg, #061e38f5, #171832cb);
+}
 .health-caption {
   display: flex;
   align-items: center;

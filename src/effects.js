@@ -466,7 +466,7 @@ export function createEffects(scene){
   function dorsalEffects(sim,eye,t){
     const attack=sim.titan.attack;
     const dorsal=attack?.spec.kind==="dorsal";
-    const rays=dorsal?sim.dorsalRays:[];
+    const rays=dorsal&&!attack.spec.ice?sim.dorsalRays:[];
     dorsalLasers(rays,eye,t);
     if(!dorsal)return;
     for(const ray of rays){

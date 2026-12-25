@@ -6,6 +6,7 @@ import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {buildLibrary,configureAsset,fighterParts,kaijuParts,missileParts,normalizePart,transformPart,vector} from "./models.js";
 import {createLandscape,sunlight} from "./landscape.js";
 import {loadHarbor,harborReflection} from "./harbor.js";
+import {createAbyssEffects} from "./abyss-effects.js";
 import {createEffects} from "./effects.js";
 import {createAirbase,createLandingGear} from "./airbase.js";
 import {createLightGiant} from "./light-giant-model.js";
@@ -372,6 +373,7 @@ export async function createRenderer(canvas,field,progress){
   const missilePool=[], cap=20;
   const missile=buildLibrary("Weapon",missileParts());
   const effects=createEffects(scene);
+  const abyssEffects=createAbyssEffects(scene);
   const forward=new THREE.Vector3(),displaySize=new THREE.Vector2(),worldSize=new THREE.Vector2();
   let quality=0,qualityTime=0,renderScale=1,frameAverage=1/48,frame=0,fighterVisible=true;
   let night=null;
@@ -480,6 +482,7 @@ export async function createRenderer(canvas,field,progress){
       if(pivots["Elevator_"+side])pivots["Elevator_"+side].rotation.x=flight.pitch*.26;
     }
     titan.update(sim);
+    abyssEffects.update(sim);
     hero.update(sim);
     if(night)tokyo.update(sim,camera,renderProfiles[quality].streetDetail,hero.feet,tracking,lookTime);
     const mounted=air&&exterior&&!crash?sim.mounts.flatMap((p,i)=>sim.time>=sim.rackVisibleAt[i]?[{p:add(flight.p,local(p,axes)),axis:axes}]:[]):[];

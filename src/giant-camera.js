@@ -58,13 +58,15 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
   function duelView(scene,distance,near,basis){
     const {position,bossPosition,city,time,aspect,launch}=scene;
     const span=clamp(distance,92,680);
+    const growth=scene.crystalGrowth??0;
     const lateral=clamp(197+span*.068+near*24,208,267);
-    const height=87+near*4;
+    const height=87+near*4+growth*17;
+    const raised=scene.crystalLift??0;
     // Keep the camera on one side of the fighters so forward and back keep
     // their screen direction even when the giant lands on the opposite side.
     const eyeAt=([depth,side,lift])=>add(position,local([lateral+side,height+lift,span*.47+depth],basis));
     const low=launch?smooth(.08,.40,launch.age)*(1-smooth(launch.duration-.60,launch.duration-.14,launch.age)):0;
-    const focus=add(blend(position,bossPosition,clamp(117/distance,.42,.49)),[0,mix(85,63,low),0]);
+    const focus=add(blend(position,bossPosition,clamp(117/distance,.42,.49)),[0,mix(85+growth*15+raised*6,63,low),0]);
     if(city&&time>=nextScout){
       nextScout=time+.14;
       const hero=add(position,[0,mix(75,22,low),0]),boss=add(bossPosition,[0,92,0]);
@@ -86,12 +88,14 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
     const offset=city?shotOffset:duelOffset;
     const eye=eyeAt(offset);
     if(city)eye[1]=Math.max(eye[1],surfaceAt(eye[0],eye[2],5)+6);
-    const ratio=Math.max(.55,aspect);
-    let lens=Math.max(.55+near*.025,(span*.51+73)/((lateral+offset[1])*ratio));
+    const ratio=Math.max(.55-.15*growth,aspect);
+    let lens=Math.max(.55+near*.025+growth*.139+raised*.083,(span*.51+73+growth*9)/((lateral+offset[1])*ratio));
     if(scene.bossMouth){
       lens=Math.max(lens,headLens(scene.bossMouth,eye,bone(eye,focus),ratio,.84));
     }
-    return {eye,focus,lens:clamp(lens,.55,1.05)};
+    // Widen the field on phones without moving the camera behind buildings.
+    const portrait=1-smooth(.55,.9,aspect);
+    return {eye,focus,lens:clamp(lens,.55,1.05+.74*growth*portrait)};
   }
 
   function portraitView(scene){

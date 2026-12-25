@@ -1,7 +1,25 @@
-import {angle,clamp,smooth} from "./math.js";
+import {angle,clamp,smooth,sub,unit,TAU} from "./math.js";
 
 export const dorsalAttack={kind:"dorsal",label:"背鳍齐射",wind:2.25,strike:3,range:1540,ceiling:850};
 export const dorsalCooldown=17.5;
+export const iceVolley={...dorsalAttack,label:"冰雷齐射",ice:true,interval:1.08,speed:900,count:12};
+
+// Snapshot the sockets and aim once per wave. The spears never track in flight.
+export function iceWave(tips,target,wave){
+  const {count,interval}=iceVolley;
+  // The first sockets run along the tail. Launch from the three tall back plates.
+  const fins=tips.slice(-3);
+  const lead=fins[Math.floor(fins.length/2)];
+  const aim=unit(sub(target,lead));
+  const bearing=Math.atan2(aim[0],aim[2]);
+  return Array.from({length:count},(_,i)=>{
+    const origin=i===0?lead:fins[(i+wave*2)%fins.length];
+    const angle=bearing+i*TAU/count;
+    const pitch=[.19,-.26,.43,-.11][(i+wave*2)%4];
+    const direction=i===0?aim:unit([Math.sin(angle),pitch,Math.cos(angle)]);
+    return {origin,direction,start:wave*interval,index:wave*count+i,distance:0};
+  });
+}
 export const dorsalPlantTime=.56;
 export const dorsalTurnEnd=1.68;
 export const dorsalCameraLead=2.08;

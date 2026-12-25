@@ -1,3 +1,4 @@
+import {transforming as titanTransforming} from "./abyss.js";
 import {loadHeightfield} from "./heightfield.js";
 import {hasPublishedAssets} from "./asset-url.js";
 import {createSimulation} from "./simulation.js";
@@ -12,7 +13,7 @@ import {BREATH_LOCK,titanCue} from "./titan-cues.js";
 import {titanGuardPhase} from "./titan-tactics.js";
 import {lightSortie,transformationCue} from "./transformation.js";
 
-const ids=["stage","world","instruments","boss","boss-percent","warning","intro","start","start-practice","loading","load-fill","load-label","load-percent","load-progress",
+const ids=["stage","world","instruments","boss","boss-name","boss-percent","warning","intro","start","start-practice","loading","load-fill","load-label","load-percent","load-progress",
   "combat","view","view-name","touch","touch-stick","boost","fire","air-gun","gun-hint","touch-kick","touch-ground-kick","touch-throw","throw-hint","throw-state","victory","again","quick-replay","kill-time",
   "sortie","sortie-phase","sortie-range","sortie-note","ammo","sound","steering","steering-hint",
   "battle-top","battle-clock","battle-clock-label","battle-clock-value","player-state","player-label","player-percent","transform-status","transform-text","light-flash",
@@ -204,6 +205,9 @@ function refresh(sim){
   const {hp,lag,maxHp,attack}=sim.titan;
   const phase=sim.phaseOf(attack);
   if(!ui.boss.hidden){
+    const altered=sim.titan.abyss.start!==null;
+    ui.boss.classList.toggle("fighter-health--abyss",altered);
+    write("boss-name",altered?"哥斯拉 · 渊晶":"哥斯拉");
     const ratio=updateHealth("boss",bossMeter,hp,maxHp);
     styleValue(ui.boss,"--lag",lag-hp<maxHp*.0005?ratio:Math.round(lag/maxHp*10000)/10000);
   }
@@ -214,7 +218,10 @@ function refresh(sim){
   let dorsalWarning="";
   if(attack?.spec.kind==="dorsal"){
     const avoid=attack.ground?"变向或防御":"变向并改变高度";
-    if(volleyLocked)dorsalWarning="背鳍齐射 · "+Math.max(.1,attack.spec.strike-phase).toFixed(1)+" 秒后恢复操控";
+    if(attack.spec.ice){
+      const cue=phase<0?"背鳍蓄电":phase<attack.spec.interval?"注意第二轮":avoid;
+      dorsalWarning=attack.spec.label+" · "+cue;
+    }else if(volleyLocked)dorsalWarning="背鳍齐射 · "+Math.max(.1,attack.spec.strike-phase).toFixed(1)+" 秒后恢复操控";
     else if(phase<0){
       const charge=attack.raid?"背鳍蓄能":attack.dorsalTarget?"背鳍瞄准 · "+avoid:"转身蓄能";
       dorsalWarning=charge+" · "+Math.max(.1,-phase).toFixed(1)+" 秒";
@@ -224,7 +231,17 @@ function refresh(sim){
   const flightBreathWarning=aimedAtAircraft?(phase<0?"原子吐息 · 瞄准战机":"原子吐息 · 立即规避"):"";
   const giantBreathWarning=sim.groundCombat&&attack?.ground&&attack.spec.kind==="breath"&&phase>=-BREATH_LOCK?
     "原子吐息 · 锁定巨人，格挡或寻找掩体":"";
-  const attackWarning=dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
+  let abyssWarning="";
+  if(titanTransforming(sim.titan))abyssWarning="渊晶觉醒 · 晶甲免伤";
+  if(attack?.spec.kind==="eruption"){
+    const avoid=attack.ground?"离开光圈或防御":"立即急转规避";
+    if(phase<=attack.spec.hazard)abyssWarning=attack.locked?"晶潮重砸 · "+avoid:"晶潮追踪 · 准备变向";
+    else abyssWarning="晶潮消退";
+  }
+  if(attack?.spec.kind==="rend"){
+    abyssWarning=phase<0?"交叉爪击 · "+defense:phase<attack.spec.second?"交叉爪击 · 注意第二爪":"交叉爪击 · 收招";
+  }
+  const attackWarning=abyssWarning||dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
     (phase<0?"巨兽正蓄力袭城":"巨兽正在破坏街区 · 原子吐息"):attack?attack.spec.label+" · "+(
     cue==="locked"?"已锁线，"+defense:
     cue==="rush"?"方向已锁定，"+defense:
@@ -254,7 +271,8 @@ export const boot=(async ()=>{
   const scene=await createRenderer(ui.world,field,progress);
   const sim=createSimulation(field?.ground,audio.event,scene.harbor?.roof,scene.giantSteps,true);
   sim.selectTitanModel(scene.assetSources[1]==="custom-glb",scene.titanRig);
-  if(new URLSearchParams(location.search).get("mode")==="giant")sim.restart("giant");
+  const mode=new URLSearchParams(location.search).get("mode");
+  if(mode==="giant"||mode==="abyss"||mode==="ice")sim.restart(mode);
   const cockpit=createCockpit(ui.instruments);
   const stats={frames:0,lastFrame:0};
   let last=0,dpr=0,width=0,height=0,raf=0,running=true;

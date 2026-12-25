@@ -1,4 +1,5 @@
 import {add,sub,mul,blend,mix,axes,local,clamp,angle,smooth,dot,cross,unit} from "./math.js";
+import {abyssMotion,abyssArm} from "./abyss-motion.js";
 import {dorsalBow,dorsalCharge} from "./titan-dorsal.js";
 import {titanGuardPose} from "./titan-tactics.js";
 import {rushEnd,rushMotion,tailLag,tailTurn} from "./titan-melee.js";
@@ -116,11 +117,12 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const travelSpeed=Math.hypot(t.velocity[0],t.velocity[2]);
   const runningLean=a?0:.057*smooth(72,165,travelSpeed);
   const dorsalPitch=strength*(a?.dorsalPitch??0);
-  const bodyPitch=t.terrainPitch+.22*reaction+.14*rear-.23*bow-.08*guard-chargeLean-runningLean+dorsalPitch;
-  const roll=(a?.side??0)*.12*tailLoad*(1-2*smooth(.08,.66,phase));
-  const bodyYaw=yaw+.053*stride;
+  const motion=abyssMotion(t,time,phase,guard);
+  const bodyPitch=(motion?.pitch??0)+t.terrainPitch+.22*reaction+.14*rear-.23*bow-.08*guard-chargeLean-runningLean+dorsalPitch;
+  const roll=(motion?.roll??0)+(a?.side??0)*.12*tailLoad*(1-2*smooth(.08,.66,phase));
+  const bodyYaw=yaw+.053*stride+(motion?.yaw??0);
   const frame=axes(bodyYaw,bodyPitch,roll+.038*stride);
-  const bob=(-1.8+1.45*Math.cos(t.stride*2))*weight-4*tailLoad-8.5*bow-4*guard-chargeLean*23;
+  const bob=-(motion?.drop??0)+(-1.8+1.45*Math.cos(t.stride*2))*weight-4*tailLoad-8.5*bow-4*guard-chargeLean*23;
   const body=add(t.base,local([2.6*stride,bob,0],frame)),to=v=>add(body,local(v,frame));
   const phaseTime=a?time-a.start:0;
   const recoil=smooth(0,.07,time-(t.lastWound??-100))*(1-smooth(.07,.48,time-(t.lastWound??-100)));
@@ -132,11 +134,11 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const airAim=breathing&&!a.ground?airBreathAngles(a.dir,bodyYaw):null;
   const aimedPitch=airAim?.pitch??clamp(commandedPitch-(a?.breathAim?0:.12),-.57,.61);
   const naturalPitch=t.terrainPitch*(1-aimWeight)+aimedPitch*aimWeight+.16*charge*(1-charge)+.56*rear+.34*reaction;
-  const pitch=mix(naturalPitch,commandedPitch,raidPose)-.66*bow-.14*guard-chargeLean*.84+dorsalPitch;
+  const pitch=(motion?.gaze??0)+mix(naturalPitch,commandedPitch,raidPose)-.66*bow-.14*guard-chargeLean*.84+dorsalPitch;
   const headYaw=airAim?bodyYaw+airAim.turn*aimWeight:yaw+clamp(angle(aim-yaw),-.72,.72);
   const neckYaw=angle(headYaw-yaw)*(airAim?1:raidPose);
   const neckPitch=(pitch-t.terrainPitch)*raidPose;
-  const chest=axes(yaw-.095*stride+.10*turn+.10*neckYaw,
+  const chest=axes(yaw+(motion?.yaw??0)-.095*stride+.10*turn+.10*neckYaw,
     bodyPitch+.019*breath+.062*recoil+.21*reaction+.11*rear+.13*neckPitch-.19*bow,roll-.035*stride);
   const chestOrigin=to(sternum),upper=v=>add(chestOrigin,local(sub(v,sternum),chest));
   const neckFrame=axes(yaw+.19*turn-.035*stride+.31*neckYaw,
@@ -150,13 +152,14 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   };
   const head=axes(headYaw,pitch,roll);
   const pivot=add(neckOrigin,local(sub(skull,neckBase),neckFrame)),jaw=add(pivot,local(sub(hinge,skull),head));
-  const jawPitch=pitch+.29-charge*.36-.70*rear+Math.sin(time*2.8)*.028;
+  const jawPitch=pitch-(motion?.open??0)*.68+.29-charge*.36-.70*rear+Math.sin(time*2.8)*.028;
   const jawAxes=axes(headYaw,jawPitch,roll);
   list.push({part:"head",p:pivot,b:head},{part:"jaw",p:jaw,b:jawAxes});
   const mouth=add(pivot,local(sub(mouthSocket,skull),head));
   const jawCenter=add(jaw,local([0,-4,10],jawAxes));
   bodyColliders.push(ellipsoid(add(pivot,local([0,6,2],head)),22),
     ellipsoid(add(pivot,local([0,8,24],head)),19),ellipsoid(jawCenter,13));
+  const claws=[];
   for(let i=0;i<appendages.length;i++){
     const geometry=appendages[i],{side,id}=geometry,foot=t.feet[i],step=Math.sin(t.stride+i*Math.PI)*t.walk;
     const footing=footAxes(foot),hip=to(geometry.hip);
@@ -187,6 +190,10 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
       hand=blend(hand,upper([side*31,103,55]),tuck);
       tip=blend(tip,upper([side*25,104,63]),tuck);
     }
+    if(motion?.weight>0){
+      [elbow,hand,tip]=abyssArm(motion,side,step,shoulder,chest,[elbow,hand,tip]);
+    }
+    claws.push(tip);
     poseLink("arm"+id,shoulder,elbow);poseLink("fore"+id,elbow,hand);poseLink("hand"+id,hand,tip);
     limbs.push(ellipsoid(blend(shoulder,elbow,.60),11),ellipsoid(blend(elbow,tip,.63),9));
     bodyColliders.push(ellipsoid(blend(shoulder,elbow,.48),12),ellipsoid(blend(elbow,hand,.57),11),
@@ -219,7 +226,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
     }
   }
   const mouthForward=airAim&&t.attack&&phase>=0?axes(airAim.yaw,airAim.pitch).forward:head.forward;
-  return {list,mouth,mouthForward,cores:corePoints,colliders:corePoints.concat(limbs,dorsalColliders),bodyColliders,tail,focus,to,upper,
+  return {list,mouth,mouthForward,claws,motion,cores:corePoints,colliders:corePoints.concat(limbs,dorsalColliders),bodyColliders,tail,focus,to,upper,
     finTips:a?.spec.kind==="dorsal"?boundFinTips(list):null,dorsal,
     charge:Math.max(charge,dorsal,t.introGlow||0)};
 }

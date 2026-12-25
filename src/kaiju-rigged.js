@@ -5,6 +5,7 @@ import {dorsalCharge,dorsalFan} from "./titan-dorsal.js";
 import {titanGuardPose} from "./titan-tactics.js";
 import {addActorRim} from "./tokyo-night-look.js";
 import {airBreathAngles,footAnchor} from "./kaiju-profile.js";
+import {createAbyssArmor} from "./abyss-armor.js";
 
 // Surface landmarks for the supplied GLB, in tail-to-neck order. Sampling the
 // skinned vertices keeps the emitters on the actual plates during the bow.
@@ -75,6 +76,7 @@ export function riggedKaijuController(scene,gltf){
   }
   mesh.geometry.setAttribute("dorsalSequence",new THREE.BufferAttribute(sequence,1));
   const material=mesh.material.clone();
+  const abyssArmor=createAbyssArmor(mesh,{size,head,neck,chest,belly,hips,limbs,tail});
   mesh.material=material;
   mesh.castShadow=mesh.receiveShadow=true;
   mesh.frustumCulled=false;
@@ -89,6 +91,7 @@ export function riggedKaijuController(scene,gltf){
       .replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
         float charge=smoothstep(vDorsalSequence*.72,vDorsalSequence*.72+.22,kaijuEnergy);
         totalEmissiveRadiance*=mix(.52+charge*3.3,.04,kaijuDefeat);`);
+    abyssArmor.patchSkin(shader);
   };
   material.customProgramCacheKey=()=>"patrol-rigged-kaiju";
   const rim=addActorRim([material],.48);
@@ -205,7 +208,8 @@ export function riggedKaijuController(scene,gltf){
     const stepping=Math.max(walk,smooth(.14,1.45,Math.abs(titan.turnRate))*.58,titan.stepPhase>0?.54:0);
     const impactAge=time-(titan.impactAt??-Infinity);
     const impact=smooth(0,.10,impactAge)*(1-smooth(.13,.65,impactAge));
-    const nativeMotion=1-.82*Math.max(stepping,attackPose,guard,impact);
+    const poseWeight=guide.motion?.weight??0;
+    const nativeMotion=1-.82*Math.max(stepping,attackPose,guard,impact,poseWeight);
     sampleMotion(time);
     for(const {bone,p,q,s,animatedP,animatedQ,animatedS} of neutral){
       bone.position.copy(animatedP).lerp(p,1-nativeMotion);
@@ -223,7 +227,7 @@ export function riggedKaijuController(scene,gltf){
       const goal=vector(foot.p).addScaledVector(vector(foot.b.up),limb.ankleHeight-guideAnkles[i]);
       return {goal,basis:foot.b};
     });
-    if(stepping>.03||active?.spec.kind==="rush"){
+    if(stepping>.03||active?.spec.kind==="rush"||poseWeight>.03){
       const pelvisDrop=index=>{
         const limb=limbs[index],offset=wp(limb.thigh).sub(ankles[index].goal);
         const reach=limb.thighLength+limb.shinLength-1;
@@ -242,12 +246,12 @@ export function riggedKaijuController(scene,gltf){
       const limb=limbs[i],id=limb.id,{goal,basis}=ankles[i];
       plant(limb,goal,basis,legWeight);
       const arm=byPart.get("arm"+id),fore=byPart.get("fore"+id),hand=byPart.get("hand"+id);
-      const armWeight=Math.max(.54*walk,guard,active?.spec.kind==="rush"?attackPose*.92:0);
+      const armWeight=Math.max(poseWeight,.54*walk,guard,active?.spec.kind==="rush"?attackPose*.92:0);
       segment(limb.arm,limb.fore,vector(fore.p).sub(vector(arm.p)),armWeight);
       segment(limb.fore,limb.hand,vector(hand.p).sub(vector(fore.p)),armWeight);
       segment(limb.hand,limb.claw,vector(hand.b.forward),armWeight*.72);
     }
-    const tailWeight=Math.max(.78*walk,active?.spec.kind==="tail"?attackPose:0,
+    const tailWeight=Math.max(guide.motion?.slam??0,.78*walk,active?.spec.kind==="tail"?attackPose:0,
       active?.spec.kind==="rush"?.92*attackPose:active?.spec.kind==="dorsal"?.47*attackPose:0);
     for(let i=0;i<tail.length-1;i++){
       segment(tail[i],tail[i+1],vector(guide.tail[i+1]).sub(vector(guide.tail[i])),tailWeight);
@@ -257,11 +261,12 @@ export function riggedKaijuController(scene,gltf){
     if(breath){
       muzzlePose=poseBreath(active,age,release,breathReach,body.b.forward);
     }else{
-      const weight=Math.max(.56*guard,impact*.48,attackPose*.64);
+      const weight=Math.max(poseWeight,.56*guard,impact*.48,attackPose*.64);
       const target=vector(guide.mouthForward).normalize();
       look(neck,axes.neck,target,weight*.34);
       look(head,axes.head,target,weight);
-      look(jaw,axes.jaw,target.clone().setY(target.y-.06),guard*.45);
+      const open=guide.motion?.open??0;
+      look(jaw,axes.jaw,target.clone().setY(target.y-.06-open*.98),Math.max(open,guard*.45));
     }
     actor.updateMatrixWorld(true);
     const upperLip=mesh.getVertexPosition(upperLipVertex,new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
@@ -303,7 +308,8 @@ export function riggedKaijuController(scene,gltf){
       }
       return point(emitter.applyMatrix4(mesh.matrixWorld));
     }):null;
-    return {...guide,mouth,mouthForward,focus:cores[2].p,cores,colliders:armor,bodyColliders:armor,tail:tailPoints,
+    const claws=limbs.map(limb=>point(wp(limb.claw)));
+    return {...guide,mouth,mouthForward,claws,focus:cores[2].p,cores,colliders:armor,bodyColliders:armor,tail:tailPoints,
       finTips:firingDorsal?finTips:null,dorsalOrigins};
   }
 
@@ -316,6 +322,7 @@ export function riggedKaijuController(scene,gltf){
     const charge=attack?.spec.kind==="dorsal"?dorsalCharge(sim.time-attack.start):titan.rig.charge??0;
     energy.value=Math.max(charge,.45*clamp((titan.flash-sim.time)*9,0,1));
     defeat.value=titan.dead<0?0:smooth(.30,2.9,sim.time-titan.dead);
+    abyssArmor.update(titan,sim.time,energy.value,defeat.value);
   }
   return {pose,update,footAnchors};
 }
