@@ -482,7 +482,7 @@ export async function createRenderer(canvas,field,progress){
       if(pivots["Elevator_"+side])pivots["Elevator_"+side].rotation.x=flight.pitch*.26;
     }
     titan.update(sim);
-    abyssEffects.update(sim);
+    abyssEffects.update(sim,exterior);
     hero.update(sim);
     if(night)tokyo.update(sim,camera,renderProfiles[quality].streetDetail,hero.feet,tracking,lookTime);
     const mounted=air&&exterior&&!crash?sim.mounts.flatMap((p,i)=>sim.time>=sim.rackVisibleAt[i]?[{p:add(flight.p,local(p,axes)),axis:axes}]:[]):[];

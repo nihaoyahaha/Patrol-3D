@@ -334,6 +334,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
   border-block-end: 1px solid #b58b6d;
 }
 .battle-warning.firing { color: #ffb59e; border-color: #e17c67; }
+.battle-warning.frozen { color: #d8faff; background: #092842ed; border-color: #64dcff; box-shadow: inset 0 0 12px #44bcff35; font-variant-numeric: tabular-nums; }
 @media (pointer: fine) {
   .battle-warning.charging { position: relative; min-width: min(195px,100%); border-color: #7d4742; }
   .battle-warning.charging::after {

@@ -219,7 +219,7 @@ function refresh(sim){
   if(attack?.spec.kind==="dorsal"){
     const avoid=attack.ground?"变向或防御":"变向并改变高度";
     if(attack.spec.ice){
-      const cue=phase<0?"背鳍蓄电":phase<attack.spec.interval?"注意第二轮":avoid;
+      const cue=phase<0?"背鳍蓄电":phase<attack.spec.duration?"预判连射，"+avoid:"留意余弹";
       dorsalWarning=attack.spec.label+" · "+cue;
     }else if(volleyLocked)dorsalWarning="背鳍齐射 · "+Math.max(.1,attack.spec.strike-phase).toFixed(1)+" 秒后恢复操控";
     else if(phase<0){
@@ -233,6 +233,11 @@ function refresh(sim){
     "原子吐息 · 锁定巨人，格挡或寻找掩体":"";
   let abyssWarning="";
   if(titanTransforming(sim.titan))abyssWarning="渊晶觉醒 · 晶甲免伤";
+  if(attack?.spec.frost){
+    const avoid=attack.ground?"举盾或寻找掩体":"急转并改变高度";
+    const cue=attack.hit?"已命中":phase<-BREATH_LOCK?"寒气汇聚":avoid;
+    abyssWarning=attack.spec.label+" · "+cue;
+  }
   if(attack?.spec.kind==="eruption"){
     const avoid=attack.ground?"离开光圈或防御":"立即急转规避";
     if(phase<=attack.spec.hazard)abyssWarning=attack.locked?"晶潮重砸 · "+avoid:"晶潮追踪 · 准备变向";
@@ -241,7 +246,8 @@ function refresh(sim){
   if(attack?.spec.kind==="rend"){
     abyssWarning=phase<0?"交叉爪击 · "+defense:phase<attack.spec.second?"交叉爪击 · 注意第二爪":"交叉爪击 · 收招";
   }
-  const attackWarning=abyssWarning||dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
+  const attackWarning=attack?.shattered?"碎冰击飞 · "+attack.spec.label:
+    abyssWarning||dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
     (phase<0?"巨兽正蓄力袭城":"巨兽正在破坏街区 · 原子吐息"):attack?attack.spec.label+" · "+(
     cue==="locked"?"已锁线，"+defense:
     cue==="rush"?"方向已锁定，"+defense:
@@ -255,8 +261,12 @@ function refresh(sim){
     titanGuard==="recovery"?"巨兽放下防御 · 反击时机":"";
   const airStatus=air&&sim.armed?(sim.airProvoked?"巨兽已被激怒":
     sim.tokyoActive?"巨兽正在破坏街区 · 命中后会反击":"巨兽尚未锁定战机"):"";
+  const pursuit=attack?.pursuit?attack.spec:sim.titan.releasing?.pursuit;
+  const iceNotice=sim.freeze?(sim.freeze.ground?"冰冻":"机翼结冰 · 暂停加力")+" · "+Math.max(.1,sim.freeze.until-sim.time).toFixed(1)+" 秒"+
+    (pursuit?" · 破冰追击 · "+pursuit.label:""):"";
+  ui.warning.classList.toggle("frozen",Boolean(iceNotice));
   const notice=volleyLocked?dorsalWarning:!alive?"目标已消灭":sim.giant.clash?"光线对波 · 连按 Z 压制 "+Math.round(sim.giant.pressure*100)+"%":
-    blockNotice||attackWarning||guardNotice||(sim.giantHoldingGuard?"原地防御":sim.giantGuarding?"后退防御":airStatus);
+    iceNotice||blockNotice||attackWarning||guardNotice||(sim.giantHoldingGuard?"原地防御":sim.giantGuarding?"后退防御":airStatus);
   hide("warning",(ui.boss.hidden&&!volleyLocked)||!notice);
   const charging=Boolean(!ui.warning.hidden&&attack&&!attack.raid&&phase<0&&notice===attackWarning);
   ui.warning.classList.toggle("charging",charging);
@@ -272,7 +282,7 @@ export const boot=(async ()=>{
   const sim=createSimulation(field?.ground,audio.event,scene.harbor?.roof,scene.giantSteps,true);
   sim.selectTitanModel(scene.assetSources[1]==="custom-glb",scene.titanRig);
   const mode=new URLSearchParams(location.search).get("mode");
-  if(mode==="giant"||mode==="abyss"||mode==="ice")sim.restart(mode);
+  if(mode==="giant"||mode==="abyss"||mode==="ice"||mode==="frost")sim.restart(mode);
   const cockpit=createCockpit(ui.instruments);
   const stats={frames:0,lastFrame:0};
   let last=0,dpr=0,width=0,height=0,raf=0,running=true;

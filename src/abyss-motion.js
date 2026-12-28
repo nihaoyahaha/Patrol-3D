@@ -1,5 +1,5 @@
 import {add,blend,mix,mul,smooth,unit} from "./math.js";
-import {rendAttack,transformationDuration} from "./abyss.js";
+import {eruptionAttack,rendAttack,transformationDuration} from "./abyss.js";
 
 const envelope=(time,a,b,c,d)=>smooth(a,b,time)*(1-smooth(c,d,time));
 
@@ -37,8 +37,10 @@ export function abyssMotion(t,time,phase,guard){
     motion.pitch-=.08*coil;
     motion.open=drive*.66;
   }else if(kind==="eruption"){
-    const crouch=envelope(phase,-wind,-1.43,-1.32,-.88);
-    motion.lift=envelope(phase,-1.32,-.55,-.21,.01);
+    // Compress the crouch and arm lift with the windup, keeping the slam at contact.
+    const prep=wind/eruptionAttack.wind;
+    const crouch=envelope(phase,-wind,-1.43*prep,-1.32*prep,-.88*prep);
+    motion.lift=envelope(phase,-1.32*prep,-.55*prep,-.21,.01);
     motion.slam=envelope(phase,-.23,.005,.27,strike);
     const rebound=envelope(phase,.04,.16,.18,.39);
     motion.pitch-=.13*crouch-.055*rebound;

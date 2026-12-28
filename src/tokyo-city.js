@@ -1315,7 +1315,7 @@ export function createTokyoCity(scene,runwayLight){
     for(const item of [sim.giant.beam,sim.breathBeam]){
       if(item)events.push({p:item.piercing?(item.contact??add(item.from,mul(sub(item.end,item.from),.06))):
         add(item.from,mul(sub(item.end,item.from),.59)),
-        color:item.piercing?0xa849ff:item.hot?0xff7950:0x59bfff,power:108000});
+        color:item.frost?0x3ddfff:item.piercing?0xa849ff:item.hot?0xff7950:0x59bfff,power:108000});
     }
     const dorsal=sim.titan.attack?.spec.kind==="dorsal"?sim.dorsalRays.find(ray=>ray.active):null;
     if(dorsal)events.push({p:dorsal.from,color:sim.titan.abyss.active?0x54dfff:0xd381ff,power:96000});

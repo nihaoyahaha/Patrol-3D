@@ -45,6 +45,10 @@ export function abyssAttack(titan,time,dist,height,bearing){
 export function abyssMovement(titan,time,face,dist,phase){
   const state=titan.tactics;
   const kind=titan.attack?.spec.kind;
+  if(titan.attack?.spec.frost&&titan.attack.ground&&titan.attack.hit){
+    // Close the gap during the beam, leaving room for the shoulder charge.
+    return {yaw:face,turn:1.35,speed:158*smooth(200,310,dist)};
+  }
   if(kind==="rend"){
     const step=smooth(-.66,-.36,phase)*(1-smooth(-.16,.02,phase));
     return {yaw:face,turn:phase<-.29?2.35:0,speed:step*120*smooth(92,128,dist)};

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import {createCombatStreaks} from "./combat-streaks.js";
 import {eruptionAttack,rendAttack} from "./abyss.js";
-import {clamp, mix, smooth, TAU} from "./math.js";
+import {add, clamp, local, mix, smooth, TAU} from "./math.js";
 
 // A pointed hexagonal shard. Each face catches a different amount of blue light.
 function shardGeometry(){
@@ -26,7 +26,7 @@ function shardGeometry(){
 function createShards(scene){
   const mesh=new THREE.InstancedMesh(shardGeometry(),new THREE.MeshBasicMaterial({
     vertexColors:true,side:THREE.DoubleSide,fog:false,toneMapped:false
-  }),96);
+  }),128); // Up to 79 eruption crystals and 42 fragments on the same frame.
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled=false;
   mesh.visible=false;
@@ -56,6 +56,76 @@ function createShards(scene){
         pose.updateMatrix();
         mesh.setMatrixAt(mesh.count++,pose.matrix);
       }
+    }
+  }
+  function frost(mouth,phase,beam){
+    if(phase<0){
+      const power=smooth(-1.5,-.35,phase);
+      for(let i=0;i<32;i++){
+        const k=(i*.618+phase*1.45+4)%1,a=i*2.4+k*1.7;
+        const radius=(1-k)*(37+i%6*6),lift=radius*Math.sin(i*2.17);
+        const size=power*Math.sin(k*Math.PI);
+        shard(mouth,a,radius,lift,size*1.8,size*10,-Math.PI/2-Math.atan2(lift,radius),0);
+      }
+      return;
+    }
+    if(!beam?.frost)return;
+    const {from,end,r}=beam;
+    axis.set(end[0]-from[0],end[1]-from[1],from[2]-end[2]);
+    const length=Math.min(620,axis.length());
+    if(length<6)return;
+    axis.normalize();
+    for(let i=0;i<26;i++){
+      const k=(phase*520/length+i*.618)%1;
+      const size=Math.sin(k*Math.PI)*(.55+.15*(i%5));
+      pose.position.set(from[0],from[1],-from[2]).addScaledVector(axis,k*length);
+      pose.quaternion.setFromUnitVectors(up,axis);
+      pose.rotateY(i*2.4+phase*4);
+      pose.translateX(r*(.72+.23*(i%4)));
+      pose.scale.set(size*1.6,size*11,size*1.8);
+      pose.updateMatrix();
+      mesh.setMatrixAt(mesh.count++,pose.matrix);
+    }
+  }
+  function frozen(sim,exterior){
+    const {ground,at,until}=sim.freeze;
+    const age=sim.time-at,thaw=smooth(0,.17,sim.time-until+.17);
+    if(!ground){
+      if(!exterior)return;
+      const axes=sim.jetAxes();
+      for(const side of [-1,1])for(let i=0;i<9;i++){
+        const k=i/8,scale=smooth(0,.18,age-k*.13)*(1-thaw);
+        const p=add(sim.flight.p,local([side*(3+k*6.5),.08,1.6-k*4.6],axes));
+        axis.set(-axes.forward[0],-axes.forward[1],axes.forward[2]);
+        pose.position.set(p[0],p[1],-p[2]);
+        pose.quaternion.setFromUnitVectors(up,axis);
+        pose.scale.set(.61,3.7+(i%3)*.41,.62).multiplyScalar(scale);
+        pose.updateMatrix();
+        mesh.setMatrixAt(mesh.count++,pose.matrix);
+      }
+      return;
+    }
+    // Leave the front of the ice open so the held pose stays legible.
+    const [x,,z]=sim.giant.p,look=sim.view.forward;
+    const p=sim.giant.air?[x,sim.giantGround(x,z),z]:sim.giant.p;
+    for(let i=0;i<23;i++){
+      const a=i*2.4,near=Math.sin(a)*look[0]-Math.cos(a)*look[2]<0;
+      const growth=smooth(0,.24,age-(i%5)*.031)*(1-thaw);
+      const height=(near?13:36)+(i%4)*(near?5:8);
+      shard(p,a,18+i%3*5+thaw*13,-2,6.8*growth,height*growth,.12+(i%3)*.075+thaw*.5,0);
+    }
+  }
+  function shatter(origin,age){
+    if(age>=.78)return;
+    // Keep the burst at the impact point as the giant flies away.
+    for(let i=0;i<42;i++){
+      const life=.42+.06*(i%7),k=age/life;
+      if(k>=1)continue;
+      const a=i*2.4,radius=12+(68+17*(i%8))*age;
+      const lift=-46+(i*37%94)+age*(42+i%6*19-148*age);
+      const size=(1-smooth(.48,1,k))*(.72+.14*(i%5));
+      shard(origin,a,radius,lift,3.6*size,(8+i%11)*size,
+        .42+age*(5+i%7),i+age*(i%2?8:-9));
     }
   }
   function rise(origin,age){
@@ -99,7 +169,7 @@ function createShards(scene){
       shard(target,i*2.4,radius*(.38+progress*(.49+.09*(i%6))),lift,length*.17,length,progress*3.5,i);
     }
   }
-  return {rise,eruption,volley,begin(){
+  return {rise,eruption,volley,frost,frozen,shatter,begin(){
     mesh.visible=false;
     mesh.count=0;
   },commit(){
@@ -230,7 +300,7 @@ export function createAbyssEffects(scene){
   const shards=createShards(scene),wave=createWave(scene);
   const streaks=createCombatStreaks(scene);
   const trails=[createClawTrail(scene,0),createClawTrail(scene,1)];
-  function update(sim){
+  function update(sim,exterior){
     const {titan}=sim;
     streaks(sim);
     const live=sim.titanVisible&&titan.dead<0&&titan.abyss?.start!=null;
@@ -245,6 +315,8 @@ export function createAbyssEffects(scene){
       shards.rise(titan.base,age);
       const progress=age<1.6?age/1.6:age-1.6;
       wave.show(titan.base,mix(31,210,progress),1-smooth(.4,1,progress));
+    }else if(attack?.spec.frost){
+      shards.frost(titan.rig.mouth,phase,sim.breathBeam);
     }else if(attack?.spec.ice){
       shards.volley(sim.dorsalRays);
     }else if(attack?.spec.kind==="eruption"&&attack.target){
@@ -257,6 +329,8 @@ export function createAbyssEffects(scene){
       }
       shards.eruption(attack,phase,sim.view);
     }
+    if(sim.freeze)shards.frozen(sim,exterior);
+    for(const ring of sim.heatRings)if(ring.iceBreak)shards.shatter(ring.p,sim.time-ring.t);
     shards.commit();
   }
   return {update};

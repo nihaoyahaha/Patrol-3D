@@ -57,7 +57,7 @@ function makeLimbSolver(){
 export function createTigaAnimation({scene,animations},steps,dj=false){
   const rig=new THREE.Group();
   const model=scene,body=new THREE.Group(),materials=new Set();
-  const lamps={value:new THREE.Vector4()};
+  const lamps={value:new THREE.Vector4()},frost={value:0};
   body.add(model);rig.add(body);
   const mixer=new THREE.AnimationMixer(model);
   const actions=new Map(animations.map(clip=>[clip.name,mixer.clipAction(clip)]));
@@ -126,10 +126,11 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
     material.customProgramCacheKey=()=>dj?"patrol-dj-surface-lamps":"patrol-tiga-surface-lamps";
     material.onBeforeCompile=shader=>{
       shader.uniforms.tigaLamps=lamps;
+      shader.uniforms.iceCoat=frost;
       shader.vertexShader="varying vec3 lampRestPosition;\n"+shader.vertexShader.replace(
         "#include <begin_vertex>","#include <begin_vertex>\nlampRestPosition=position;");
       // Rest-space masks follow the original surfaces through the Mixamo skinning.
-      shader.fragmentShader="uniform vec4 tigaLamps; varying vec3 lampRestPosition;\n"+shader.fragmentShader.replace(
+      shader.fragmentShader="uniform vec4 tigaLamps; uniform float iceCoat; varying vec3 lampRestPosition;\n"+shader.fragmentShader.replace(
         "#include <emissivemap_fragment>",`#include <emissivemap_fragment>
           if(lampRestPosition.y>.80&&lampRestPosition.z>.035){
             vec3 p=lampRestPosition;
@@ -144,6 +145,15 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
             vec3 timeColor=mix(vec3(.19,1.04,2.35),vec3(2.85,.19,.09),tigaLamps.w);
             totalEmissiveRadiance+=tigaLamps.x*(eyes*vec3(1.90,1.47,.74)+crystal*vec3(.30,1.09,2.44))*tigaLamps.y;
             totalEmissiveRadiance+=clock*timeColor*tigaLamps.z;
+          }
+          if(iceCoat>0.){
+            vec3 q=lampRestPosition*9.;
+            vec3 cell=abs(fract(q+sin(q.yzx*3.1)*.13)-.5);
+            float seam=min(abs(cell.x-cell.y),abs(cell.y-cell.z));
+            float crack=1.-smoothstep(.008,.036,seam);
+            float rim=pow(max(0.,1.-abs(dot(normal,normalize(vViewPosition)))),2.);
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.045,.28,.58),iceCoat*.69);
+            totalEmissiveRadiance+=iceCoat*(vec3(.005,.082,.18)+vec3(.19,.68,1.)*(rim+.44*crack));
           }`);
     };
   }
@@ -188,7 +198,9 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
     }
     action=next;previousSwing=swing;
   }
+  let heldPose=null;
   function reset(){
+    heldPose=null;
     controlled.forEach((bone,i)=>bone.quaternion.copy(animatedRotations[i]));
     hips.position.copy(animatedHips);
     for(const hand of handPoses)hand.restoreAnimation();
@@ -384,9 +396,21 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
       ankle.quaternion.slerp(ankleRotation.premultiply(ankleParent),.88).normalize();
     }
   }
-  function animate(sim){
+  function animate(sim,ice=null){
     if(generation!==sim.cityDamage.generation){reset();generation=sim.cityDamage.generation;}
-    const g=sim.giant,time=sim.time,swing=g.swing,move=swing?strikeOf(swing):null;
+    frost.value=ice?smooth(0,.23,sim.time-ice.at)*smooth(0,.18,ice.until-sim.time):0;
+    // Evaluate the hit tick once, even if multiple simulation ticks preceded this draw.
+    // Leave the final skinned pose (including IK, wrists and fingers) in place until thaw.
+    if(ice&&heldPose?.ice===ice){
+      lastTime=sim.time;
+      return heldPose.markers;
+    }
+    const markers=samplePose(sim,ice?.pose??sim.giant,ice?.at??sim.time);
+    heldPose=ice?{ice,markers}:null;
+    return markers;
+  }
+  function samplePose(sim,g,time){
+    const swing=g.swing,move=swing?strikeOf(swing):null;
     const down=g.phase==="down",fallAge=down?time-g.fall:0;
     const reaction=g.reaction,hitAction=reaction?actions.get(reaction.clip):null;
     const roll=g.phase==="giant"&&g.forwardRoll,rollAge=roll?time-roll.at:0;
@@ -396,7 +420,7 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
     const step=g.phase==="giant"&&g.moveStep&&g.moveStep.blocked<.09?g.moveStep:null;
     const firstPose=lastTime===null;
     const dt=firstPose?0:Math.max(0,time-lastTime);
-    lastTime=time;
+    lastTime=sim.time;
     controlled.forEach((bone,i)=>bone.quaternion.copy(animatedRotations[i]));
     hips.position.copy(animatedHips);
     for(const hand of handPoses)hand.restoreAnimation();

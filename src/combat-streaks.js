@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import {add,blend,clamp,mul,smooth,TAU} from "./math.js";
+import {add,blend,clamp,cross,mul,smooth,sub,TAU,unit} from "./math.js";
 
 // One batch for the short-lived arcs, sparks and afterimages. The shader
 // expands each line in view space, keeping it visible at oblique angles.
@@ -128,11 +128,41 @@ export function createCombatStreaks(scene){
       }
     }
   }
+  function frostBreath(titan,attack,phase,beam){
+    const {mouth,claws}=titan.rig;
+    if(phase<0){
+      const power=smooth(-attack.spec.wind,-.14,phase);
+      for(let i=0;i<claws.length;i++)bolt(claws[i],mouth,i,phase,power*.8,2.2,14,8);
+      return;
+    }
+    if(!beam?.frost)return;
+    // Use the resolved endpoint so the arcs stop at shields and beam clashes.
+    const {from,end,r,crest}=beam;
+    const delta=sub(end,from),length=Math.hypot(...delta);
+    if(length<2)return;
+    const axis=unit(delta),side=unit(cross(axis,[0,1,0])),up=cross(side,axis);
+    const steps=Math.min(82,Math.max(18,Math.ceil(length/8)));
+    const turns=Math.min(6,length/136);
+    for(let j=0;j<2;j++){
+      let last=from;
+      for(let i=1;i<=steps;i++){
+        const k=i/steps,seed=i*17.1+j*4+Math.floor(phase*18)*.75;
+        const angle=TAU*(turns*k-phase*2.1+j*.5)+Math.sin(seed)*.33;
+        const radius=r*(.97+.29*Math.sin(seed*2.2))*smooth(0,.1,k)*(1-smooth(.89,1,k));
+        const p=add(blend(from,end,k),add(mul(side,radius*Math.cos(angle)),mul(up,radius*Math.sin(angle))));
+        line(last,p,2.1+crest,1.9+crest,ice,.79);
+        last=p;
+      }
+    }
+    const impact=beam.blocked?end:beam.contact??(attack.ground?end:null);
+    if(impact)burst(impact,phase%attack.spec.period,42,ice);
+  }
   function volley(titan,attack,phase,rays){
     const tips=titan.rig.finTips;
     if(!tips?.length)return;
-    const age=phase<.38?phase:phase-attack.spec.interval;
-    const charge=smooth(-1.42,-.04,age)*(1-smooth(.04,.34,age));
+    const {duration,interval}=attack.spec;
+    const pulse=phase<0?1:.76+.24*Math.cos(TAU*phase/interval);
+    const charge=pulse*smooth(-1.42,-.04,phase)*(1-smooth(duration-interval,duration+.12,phase));
     if(charge>0){
       for(let i=1;i<tips.length;i++){
         bolt(tips[i-1],tips[i],i,phase,charge,3.3,6,6);
@@ -172,6 +202,7 @@ export function createCombatStreaks(scene){
     if(titan.abyss.start!==null&&!titan.abyss.active)crown(titan,time-titan.abyss.start);
     if(attack){
       const phase=sim.phaseOf(attack);
+      if(attack.spec.frost)frostBreath(titan,attack,phase,sim.breathBeam);
       if(attack.spec.ice)volley(titan,attack,phase,sim.dorsalRays);
       if(attack.spec.kind==="eruption")slam(titan,attack,phase);
       if(attack.impact)burst(attack.impact.p,time-attack.impact.at,80,ice);

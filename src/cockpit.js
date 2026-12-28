@@ -391,6 +391,27 @@ export function createCockpit(canvas){
     text(label,x,y,tint,11,"center",false,700);
     ctx.restore();
   }
+  function iceEdges(sim){
+    const {ground,at,until}=sim.freeze;
+    const power=smooth(0,.15,sim.time-at)*smooth(0,.2,until-sim.time);
+    const depth=Math.min(width,height)*(ground?.065:.105)*power;
+    ctx.save();
+    ctx.globalAlpha=power;
+    for(let side=0;side<4;side++){
+      const span=side%2?height:width;
+      const gradient=ctx.createLinearGradient(0,0,0,Math.max(1,depth*1.8));
+      gradient.addColorStop(0,"#78e6ff69");gradient.addColorStop(1,"#338bff00");
+      rectangle(0,0,span,depth*1.8,gradient);
+      for(let i=0;i<20;i++){
+        const x=i*span/20,reach=depth*(.16+.72*Math.abs(Math.cos(i*7.39+side)))*(.44+.56*Math.abs(i/10-1));
+        const tip=[x+reach*.65,reach];
+        polygon([[x,0],tip,[x+reach*.78,0]],"#a7eeff3b","#d1fbff66",.7);
+        polygon([[x,0],tip,[x+reach*.28,0]],"#56aaff52");
+      }
+      ctx.translate(span,0);ctx.rotate(PI/2);
+    }
+    ctx.restore();
+  }
   function draw(sim,{touch=false,warningBottom=74}={},missileAim=null){
     ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
     if(lockRound!==sim.titan.started){
@@ -406,7 +427,8 @@ export function createCockpit(canvas){
     const shot=sim.dorsalCamera,view=shot?.view??sim.view;
     const gameplayHud=1-smooth(0,.32,shot?.weight??0);
     if(sim.giant.phase!=="flight"){
-      if(sim.time-sim.giant.hit<.73){
+      if(sim.freeze)iceEdges(sim);
+      else if(sim.time-sim.giant.hit<.73){
         const age=sim.time-sim.giant.hit,red=ctx.createRadialGradient(width*.5,height*.49,Math.min(width,height)*.21,width*.5,height*.49,Math.max(width,height)*.66);
         red.addColorStop(0,"#b9223100");red.addColorStop(1,"#f2484288");
         ctx.globalAlpha=1-smooth(.06,.73,age);rectangle(0,0,width,height,red);ctx.globalAlpha=1;
@@ -459,7 +481,8 @@ export function createCockpit(canvas){
     }
     dorsalPlayerHud(sim,shot,warningBottom,touch);
     const age=sim.time-sim.playerHit;
-    if(age<1.16){
+    if(sim.freeze)iceEdges(sim);
+    else if(age<1.16){
       const alpha=(1-smooth(.04,1.16,age))*(.55+.38*Math.abs(Math.cos(age*18)));
       const red=ctx.createRadialGradient(width*.5,height*.49,Math.min(width,height)*.21,width*.5,height*.49,Math.max(width,height)*.64);
       red.addColorStop(0,"#ce274200");red.addColorStop(.61,"#c51d391c");red.addColorStop(1,"#fa4c52d9");
