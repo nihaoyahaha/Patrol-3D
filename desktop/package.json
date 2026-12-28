@@ -1,7 +1,0 @@
-{
-  "name": "patrol-desktop",
-  "productName": "Patrol",
-  "version": "1.0.0",
-  "private": true,
-  "main": "main.cjs"
-}
