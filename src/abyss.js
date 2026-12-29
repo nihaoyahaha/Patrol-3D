@@ -1,6 +1,8 @@
 import {add,angle,mul,smooth} from "./math.js";
 
-export const transformationDuration=2.6;
+export const collapseDuration=1.24,awakeningRecovery=.92;
+const airAwakening={roarEnd:1.77,duration:2.6};
+export const giantAwakening={roarEnd:2.80,duration:4.10};
 export const eruptionAttack={
   kind:"eruption",label:"晶潮重砸",wind:1.8,strike:1.1,lock:1.19,hazard:.46,
   range:1750,ceiling:850
@@ -10,7 +12,7 @@ export const rendAttack={
 };
 
 export function createAbyss(){
-  return {start:null,level:0,active:false,airReady:0};
+  return {start:null,level:0,active:false,airReady:0,revival:null,timing:airAwakening};
 }
 
 export function transforming(titan){

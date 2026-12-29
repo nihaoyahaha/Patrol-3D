@@ -1,5 +1,5 @@
 import {add,blend,mix,mul,smooth,unit} from "./math.js";
-import {eruptionAttack,rendAttack,transformationDuration} from "./abyss.js";
+import {eruptionAttack,rendAttack} from "./abyss.js";
 
 const envelope=(time,a,b,c,d)=>smooth(a,b,time)*(1-smooth(c,d,time));
 
@@ -12,8 +12,10 @@ export function abyssMotion(t,time,phase,guard){
   const melee=t.attack?.ground&&["tail","rush"].includes(t.attack.spec.kind);
   if(form?.start==null&&!melee)return null;
   const age=form.start===null?Infinity:time-form.start,attack=t.attack;
+  // Fold under the last hit, then push up from the same stance into the roar.
+  const slump=form.revival?envelope(age,-1.07,-.42,-.04,.78):0;
   const brace=envelope(age,0,.72,.96,1.26);
-  const roar=envelope(age,.91,1.29,1.77,transformationDuration);
+  const roar=envelope(age,.91,1.29,form.timing.roarEnd,form.timing.duration);
   const idle=form.level*(1-guard);
   const motion={
     brace,roar,lift:0,slam:0,cut:null,weight:Math.max(brace,roar,idle*.68),
@@ -21,6 +23,14 @@ export function abyssMotion(t,time,phase,guard){
     drop:17*brace+idle*(3+3*t.walk),yaw:.13*brace-.07*roar,roll:.045*brace,
     gaze:.78*roar-.32*brace,open:roar
   };
+  if(slump>0){
+    motion.weight=mix(motion.weight,1,slump);
+    motion.pitch=mix(motion.pitch,-.46,slump);
+    motion.drop=mix(motion.drop,27,slump);
+    motion.roll=mix(motion.roll,.085,slump);
+    motion.gaze=mix(motion.gaze,-.72,slump);
+    motion.slump=slump;
+  }
   if(!attack)return motion;
   const {kind,wind,strike}=attack.spec;
   const power=envelope(phase,-wind,-.32,strike-.44,strike);
@@ -79,6 +89,7 @@ export function abyssArm(motion,side,step,shoulder,chest,rest){
     finger=blend(finger,c,strength);
   }
   pose([.45,-.9,.22],[-.68,.12,.94],[-.56,.47,.52],brace);
+  if(motion.slump)pose([.36,-.93,.31],[-.22,-.91,.63],[-.17,-.93,.36],motion.slump);
   pose([1,.19,-.14],[.47,.45,.62],[.6,.23,.71],roar);
   pose([.76,.08,.66],[-.08,.96,.37],[-.2,.61,.69],lift);
   pose([.3,-.7,.65],[-.34,-.81,.58],[-.13,-.88,.49],slam);

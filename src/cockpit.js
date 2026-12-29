@@ -425,7 +425,7 @@ export function createCockpit(canvas){
       if(flash>0)rectangle(0,0,width,height,"rgba(255,224,178,"+flash*.72+")");
     }
     const shot=sim.dorsalCamera,view=shot?.view??sim.view;
-    const gameplayHud=1-smooth(0,.32,shot?.weight??0);
+    const gameplayHud=1-smooth(0,.32,Math.max(shot?.weight??0,view.closeUp??0));
     if(sim.giant.phase!=="flight"){
       if(sim.freeze)iceEdges(sim);
       else if(sim.time-sim.giant.hit<.73){

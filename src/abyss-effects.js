@@ -310,7 +310,7 @@ export function createAbyssEffects(scene){
     wave.hide();
     shards.begin();
     if(!live)return;
-    if(!titan.abyss.active){
+    if(!titan.abyss.active&&sim.time>=titan.abyss.start){
       const age=sim.time-titan.abyss.start;
       shards.rise(titan.base,age);
       const progress=age<1.6?age/1.6:age-1.6;

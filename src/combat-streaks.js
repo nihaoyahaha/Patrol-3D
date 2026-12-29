@@ -81,7 +81,8 @@ export function createCombatStreaks(scene){
   }
   function crown(titan,age){
     const {base,rig}=titan;
-    const pulse=smooth(.35,.92,age)*(1-smooth(1.31,2.22,age));
+    const {roarEnd}=titan.abyss.timing;
+    const pulse=smooth(.35,.92,age)*(1-smooth(roarEnd-.46,roarEnd+.45,age));
     if(pulse>0){
       for(let i=0;i<4;i++){
         const a=age*1.47+i*TAU/4;

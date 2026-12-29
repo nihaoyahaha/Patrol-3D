@@ -1,5 +1,5 @@
 import {abyssMotion,abyssArm} from "./abyss-motion.js";
-import {abyssAttack,createAbyss,eruptionAttack,rendAttack,trackEruption,transformationDuration,transforming} from "./abyss.js";
+import {abyssAttack,awakeningRecovery,collapseDuration,createAbyss,eruptionAttack,giantAwakening,rendAttack,trackEruption,transforming} from "./abyss.js";
 import {firstContact,giantCombat,strikeOf} from "./giant-combat.js";
 import {airBreathAngles,footAnchor,poseImportedTitan,importedGuidance} from "./kaiju-profile.js";
 import {add,sub,mul,dot,cross,unit,blend,mix,clamp,smooth,mod,angle,TAU,PI,axes,bone,local,distanceToSegment} from './math.js';
@@ -236,7 +236,15 @@ function giantDefeatFocus(age=time-giant.fall,yaw=giant.yaw){
 function giantCameraScene(){
   if(!flying)return null;
   const victory=titan.detonation!==null;
+  const form=titan.abyss;
   if(!victory&&giant.phase==="flight")return null;
+  // Follow the transformation clock through the recovery, even after revival clears.
+  const age=form.start===null?-Infinity:time-form.start;
+  const {roarEnd,duration}=form.timing;
+  const wideAt=duration+awakeningRecovery-.10;
+  const closeUp=groundCombat()?
+    smooth(form.revival ? .22-collapseDuration : 0,.45,age)*
+    (1-smooth(wideAt-1.5,wideAt,age)):0;
   const swing=giant.swing,move=swing?strikeOf(swing):null;
   const reaction=giant.reaction;
   return {
@@ -247,7 +255,10 @@ function giantCameraScene(){
     defeatPath:giantFall?[giantDefeatFocus(1.5,giantFall.yaw+giantFall.turn),
       giantDefeatFocus(giantFall.profile.duration,giantFall.yaw+giantFall.turn)]:null,
     entryEye:camera?.eye,
-    crystalGrowth:titan.abyss.level,crystalLift:titan.rig?.motion?.lift,
+    closeUp,bossChest:titan.rig?.focus,bossHead:titan.rig?.cores?.[3]?.p,
+    // Arrive just before the jaw opens fully, then ease back as the head lowers.
+    roarFront:closeUp?smooth(form.revival?-.70:0,1.23,age)*(1-smooth(roarEnd+.17,wideAt-.14,age)):0,
+    roar:titan.rig?.motion?.roar??0,crystalGrowth:form.level,crystalLift:titan.rig?.motion?.lift,
     bossPosition:titan.base,bossYaw:titan.yaw,bossMouth:titan.rig?.mouth,detonation:titan.detonation,presentation:giantPresentation(),
     launch:reaction?.launch?{age:time-reaction.at,duration:reaction.until-reaction.at}:null,
     melee:move?{at:swing.at,windup:swing.kick?.5:.20,impact:firstContact(move),duration:move.recoveryEnd}:null,
@@ -1708,31 +1719,58 @@ function tickTitanDetonation(motion,previousOrbs){
   const resultAt=giantStanding?GIANT_VICTORY.portraitAt+GIANT_VICTORY.turn+GIANT_VICTORY.hold:TITAN_DEFEAT.result;
   if(age>=resultAt&&!won){won=true;resetButtons();soundEvent("victory");}
 }
-function beginAbyss(){
-  const t=titan;
-  t.abyss.start=time;
-  t.attack=t.releasing=t.knock=breathBeam=null;
+function beginAbyss(finisher=null){
+  const t=titan,form=t.abyss;
+  // A ground finisher first empties the red bar. Only the final defeat sets dead.
+  if(groundCombat())form.timing=giantAwakening;
+  form.start=time+(finisher?collapseDuration:0);
+  t.releasing=finisher&&t.attack?.spec.kind==="breath"?{attack:t.attack,at:time,duration:.30}:null;
+  t.attack=t.knock=breathBeam=null;
   dorsalRays.length=0;
   t.tactics=createTitanTactics(time);
-  t.next=time+transformationDuration+.92;
+  t.next=form.start+form.timing.duration+awakeningRecovery;
   t.stagger=0;
-  t.impactAt=-Infinity;
-  soundEvent("rushDrive");
+  if(finisher){
+    form.revival={at:time,maxHp:t.maxHp*.5};
+    t.impactAt=time;t.impactForce=.91;t.speed=0;
+    t.knock=mul(unit([t.base[0]-giant.p[0],0,t.base[2]-giant.p[2]]),138);
+    spawnBits(finisher,46,122,["#fffadd","#ffbd62","#ff7946"],.76);
+    cityFlash(finisher,0xffac6a,59000,.23);
+    giantCamera.impact(.86);
+  }else{
+    t.impactAt=-Infinity;
+    soundEvent("rushDrive");
+  }
 }
-function advanceAbyss(){
+function advanceAbyss(dt){
   const t=titan,form=t.abyss,age=time-form.start;
+  if(age<0){
+    if(t.releasing&&time>=t.releasing.at+t.releasing.duration)t.releasing=null;
+    if(age>=-.42&&age-dt<-.42){
+      titanFootfall(t.feet[0].p,true);
+      titanFootfall(t.feet[1].p);
+      giantCamera.impact(.49);
+    }
+    return;
+  }
   const level=smooth(.22,2.21,age);
+  if(form.revival){
+    if(age<dt)soundEvent("rushDrive");
+    t.maxHp=form.revival.maxHp;
+    t.hp=t.lag=Math.round(level*t.maxHp);
+  }
   if(form.level<.45&&level>=.45){
     giantCamera.impact(.56);
+    if(form.timing===giantAwakening)giantCamera.roar(time);
     soundEvent("roar");
     cityFlash(t.rig.focus,0x32dafa,102000,.68);
   }
   form.level=level;
-  if(age>=transformationDuration){
+  if(age>=form.timing.duration){
     form.active=true;
+    form.revival=null;
     t.tactics.stepAt=time;
-    t.next=time+.92;
-    if(form.previewAttack)startTitanAttack(form.previewAttack,1,true);
+    t.next=time+awakeningRecovery;
     giantCamera.impact(.46);
     titanFootfall(t.feet[0].p,true);
     titanFootfall(t.feet[1].p,true);
@@ -1757,6 +1795,7 @@ function hurtTitan(amount,p,{missile=false,guarded=false}={}){
     }
   }
   if(armed())airHitAt=time;
+  const previousHp=titan.hp;
   titan.hp=Math.max(0,titan.hp-amount);
   if(!guarded&&(missile||time>=(titan.nextFlash??0))){
     titan.flash=time+(missile?.135:.085);
@@ -1770,8 +1809,13 @@ function hurtTitan(amount,p,{missile=false,guarded=false}={}){
     battleScorch(p,39);soundEvent("impact");
     giantCamera.impact(.13);
   }
-  if(titan.hp===0)startTitanDetonation();
-  else if(titan.abyss.start===null&&titan.hp<=titan.maxHp*.5)beginAbyss();
+  const normal=titan.abyss.start===null;
+  if(titan.hp===0){
+    if(normal&&groundCombat())beginAbyss(p);
+    else startTitanDetonation();
+  }else if(normal&&giant.phase==="flight"&&previousHp>titan.maxHp*.5&&titan.hp<=titan.maxHp*.5){
+    beginAbyss();
+  }
 }
 function giantStrikeContact(a,b,heights,radius){
   const segment=sub(b,a),lengthSq=Math.max(.001,dot(segment,segment));
@@ -2239,8 +2283,10 @@ function giantBeamTick(dt){
     giantCamera.impact(.36+giant.pressure*.22);
   }else{
     const hit=reach!==null;
-    if(hit)hurtTitan(dt*giantCombat.beam.sustainedDamage/(BEAM_END-BEAM_WIND),end);
-    else if(surface?.building)collapseBuilding(surface);
+    if(hit){
+      hurtTitan(dt*giantCombat.beam.sustainedDamage/(BEAM_END-BEAM_WIND),end);
+      if(titan.abyss.revival){finishGiantBeam(null);return;}
+    }else if(surface?.building)collapseBuilding(surface);
     giant.beamImpact=hit||range<1217?{hit,p:end}:null;
   }
   const focus=.7+.30*smooth(BEAM_WIND,BEAM_WIND+.085,age)-.49*smooth(BEAM_END-.18,BEAM_END,age);
@@ -2307,6 +2353,11 @@ function frostPursuit(dist,height){
 function aimAttack(dt,dist,height){
   const t=titan,onFoot=giant.phase==="giant";
   if(transforming(t))return;
+  // Let the practice attacks wait for the same camera return as a normal duel.
+  if(onFoot&&t.abyss.previewAttack&&time>=t.next&&!t.attack){
+    startTitanAttack(t.abyss.previewAttack,1,true);
+    t.abyss.previewAttack=null;
+  }
   if(onFoot&&!t.attack&&freeze?.ground&&t.releasing?.pursuit&&time>=t.next&&time>=t.stagger){
     const spec=t.releasing.pursuit;
     startTitanAttack({...spec,wind:FROST_COMBO.wind[spec.kind]},t.releasing.attack.side,true);
@@ -3236,7 +3287,7 @@ function titanTick(dt,motion,playerHeld){
   giantCamera.decay(dt);
   if(!flying)return;
   const previousOrbs=t.rig.bodyColliders;
-  if(transforming(t))advanceAbyss();
+  if(transforming(t))advanceAbyss(dt);
   if(t.detonation){
     tickTitanDetonation(motion,previousOrbs);
   }else if(!inBattle()){
@@ -3463,6 +3514,8 @@ function sweepPoint(a,k){
    if(playerHeld)holdPlayerForVolley(dt,!wasHeld);
    const motion=startedInFlight&&!playerHeld?flightTick(dt):null;
    if(giant.phase==="transform")awakeningTick();
+   // Keep the limited sortie clock still while this mandatory phase change plays.
+   if(titan.abyss.revival&&sortieLight?.expiresAt!=null)sortieLight.expiresAt+=dt;
    if(giantTimeLeft()===0)beginGiantRetreat();
    titanTick(dt,motion,playerHeld);
    if(flightEmergency?.kind==="crash"){
@@ -3482,14 +3535,21 @@ function sweepPoint(a,k){
    const fromBase=from==="base";
    flying=true;
    const secondForm=from==="abyss"||from==="ice"||from==="frost";
-   const practice=from==="giant"||secondForm;
+   const practice=from==="giant"||from==="giant-full"||secondForm;
    if(fromBase||practice)mode=1;
-   resetEncounter(fromBase,practice);transition=null;camera=desiredCamera();
-   if(secondForm){
+   resetEncounter(fromBase,practice);transition=null;
+   if(from==="giant"){
+     // Start practice on the same phase break as a first-form knockout.
+     const [x,,z]=blend(giant.p,titan.base,1/3);
+     giant.p=[x,giantFloor(ground(x,z)),z];
+     titan.hp=titan.lag=0;
+     beginAbyss(titan.rig.focus);
+   }else if(secondForm){
      titan.hp=titan.lag=titan.maxHp*.5;
      beginAbyss();
      titan.abyss.previewAttack=from==="ice"?dorsalAttack:from==="frost"?breathAttack:null;
    }
+   camera=desiredCamera();
  }
  function selectTitanModel(imported,nativeRig=null){
   titan.nativeRig=nativeRig;

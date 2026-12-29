@@ -47,11 +47,11 @@ function clearBridge(eye,position){
 }
 
 export function createGiantCamera({ground,surfaceAt,obstructions}){
-  let intensity=0;
+  let intensity=0,roarAt=-Infinity;
   let nextScout=-Infinity,shotOffset=duelOffset;
   let defeatBearing=null;
   let victoryPlacement=null;
-  let portraitPlacement=null;
+  let portraitPlacement=null,closeUpPlacement=null;
   let dorsal=null,lastDorsalAttack=null;
   const clear=(eye,scene)=>scene.city?eye:clearBridge(eye,scene.position);
 
@@ -66,7 +66,8 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
     // their screen direction even when the giant lands on the opposite side.
     const eyeAt=([depth,side,lift])=>add(position,local([lateral+side,height+lift,span*.47+depth],basis));
     const low=launch?smooth(.08,.40,launch.age)*(1-smooth(launch.duration-.60,launch.duration-.14,launch.age)):0;
-    const focus=add(blend(position,bossPosition,clamp(117/distance,.42,.49)),[0,mix(85+growth*15+raised*6,63,low),0]);
+    const center=clamp(117/distance,.42,.49);
+    const focus=add(blend(position,bossPosition,center),[0,mix(85+growth*15+raised*6,63,low),0]);
     if(city&&time>=nextScout){
       nextScout=time+.14;
       const hero=add(position,[0,mix(75,22,low),0]),boss=add(bossPosition,[0,92,0]);
@@ -98,6 +99,39 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
     return {eye,focus,lens:clamp(lens,.55,1.05+.74*growth*portrait)};
   }
 
+  function awakeningView(scene,combat){
+    const {bossPosition:base,bossMouth:mouth,bossChest:chest,bossHead:head=mouth,aspect,roarFront:front}=scene;
+    const yaw=closeUpPlacement?.yaw??scene.bossYaw;
+    const basis=axes(yaw,0);
+    // Orbit around the neck, aligned with the actual head rather than the root.
+    const offset=dot(sub(head,base),basis.right);
+    const position=add(base,local([offset,0,58],basis));
+    const focus=blend(blend(chest,mouth,.34),blend(chest,head,.78),front);
+    const shot={position,yaw,aspect,focus,subjects:[mouth],minLens:mix(.40,.245,scene.roar)};
+    if(!closeUpPlacement){
+      const side=dot(sub(combat.eye,position),basis.right)>=0?1:-1;
+      let best=Infinity;
+      for(const bearing of [1.53,1.32,1.72])for(const radius of [144,122,164]){
+        const candidate={yaw,bearing:side*bearing,radius,height:76};
+        const {eye}=titanShotFrame(shot,candidate);
+        const score=Math.abs(bearing-1.53)*4+Math.abs(radius-144)*.04+
+          (eye[1]-position[1]-candidate.height)*.25+
+          (scene.city?obstructions(eye,mouth)*6+obstructions(eye,chest)*4:0);
+        if(score<best){best=score;closeUpPlacement=candidate;}
+      }
+    }
+    // Rise above the player before crossing the line between the fighters.
+    const {bearing,radius,height}=closeUpPlacement;
+    const side=Math.sign(bearing);
+    const approach=side*angle(scene.lookYaw+Math.PI-yaw);
+    const dodge=smooth(.08,1.26,approach)*(1-smooth(2.25,Math.PI,approach));
+    return titanShotFrame(shot,{
+      bearing:mix(bearing,side*2.12,dodge)*(1-front),
+      radius:mix(mix(radius,103,dodge),112,front),
+      height:mix(height,161,smooth(.11,1-.52*dodge,front))
+    });
+  }
+
   function portraitView(scene){
     const {position,yaw}=scene;
     const feet=add(position,[0,9,0]),head=add(position,[0,128,0]),focus=add(position,[0,72,0]);
@@ -125,6 +159,7 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
     if(phase!=="down")defeatBearing=null;
     if(phase!=="victory")victoryPlacement=null;
     if(!scene.presentation)portraitPlacement=null;
+    if(!scene.closeUp)closeUpPlacement=null;
     if(scene.presentation?.weight>=1)return portraitView(scene);
     if(phase==="victory"){
       const {center,lobes,surface}=scene.detonation;
@@ -192,6 +227,7 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
     eye[1]=Math.max(eye[1],floor+43);
     const clearEye=clear(eye,scene);
     const combat={...bone(clearEye,focus),eye:clearEye,focus,lens:mix(duel.lens-action*.015,mix(.51,.64,wide),shot)};
+    if(scene.closeUp)return blendShots(combat,awakeningView(scene,combat),scene.closeUp);
     return scene.presentation?blendShots(combat,portraitView(scene),scene.presentation.weight):combat;
   }
 
@@ -201,7 +237,8 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
     const speed=scene.presentation?11:scene.phase==="down"?4.3:scene.phase==="victory"?5.4:7.1;
     const weight=1-Math.exp(-speed*dt);
     let forward=unit(blend(previous.forward,target.forward,weight));
-    const followed=scene.phase==="giant"?add(previous.eye,mul(translation,.84)):previous.eye;
+    const closeUp=scene.closeUp??0;
+    const followed=scene.phase==="giant"?add(previous.eye,mul(translation,.84*(1-closeUp))):previous.eye;
     let eye=blend(followed,target.eye,weight);
     if(scene.phase!=="victory"){
       const adjusted=clear(eye,scene),correction=sub(adjusted,eye);
@@ -217,8 +254,10 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
       const right=unit(cross([0,1,0],forward));
       return {eye,forward,right,up:cross(forward,right),lens:mix(previous.lens,target.lens,weight)};
     }
+    // Track the fast head lift independently of the slower camera travel.
+    if(closeUp)forward=unit(blend(forward,bone(eye,target.focus).forward,(1-Math.exp(-39*dt))*closeUp));
     const right=unit(cross(blend(previous.up,target.up,weight),forward));
-    const view={eye,forward,right,up:cross(forward,right),lens:mix(previous.lens,target.lens,weight)};
+    const view={eye,forward,right,closeUp,up:cross(forward,right),lens:mix(previous.lens,target.lens,weight)};
     if(scene.bossMouth&&!scene.beam.active&&scene.time-scene.beam.finishedAt>=ZEPERION_RECOVERY){
       const handover=scene.presentation?1-smooth(0,.48,scene.presentation.weight):1;
       const needed=headLens(scene.bossMouth,eye,view,Math.max(.55,scene.aspect),.90);
@@ -228,13 +267,27 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
   }
 
   function view(camera,time,overhead){
-    if(intensity<=0)return camera;
+    const age=time-roarAt;
+    const roaring=camera.closeUp&&age>=0&&age<1.4;
+    if(intensity<=0&&!roaring)return camera;
     const j=intensity*intensity,x=Math.sin(time*99)*.61+Math.sin(time*173)*.39;
     const y=Math.cos(time*119)*.58+Math.sin(time*151)*.42;
     const k=j*(overhead?.021:.039);
     const forward=unit(add(camera.forward,add(mul(camera.right,k*x),mul(camera.up,k*y))));
     const right=unit(cross(camera.up,forward));
-    return {...camera,eye:add(camera.eye,add(mul(camera.right,j*x*5.5),mul(camera.up,j*y*4))),right,forward,up:cross(forward,right)};
+    const eye=add(camera.eye,add(mul(camera.right,j*x*5.5),mul(camera.up,j*y*4)));
+    const result={...camera,eye,right,forward,up:cross(forward,right)};
+    if(roaring){
+      // A short push back followed by a low rumble. Keep the follow camera undisturbed.
+      const attack=smooth(0,.075,age),fade=1-smooth(.55,1.4,age);
+      const strength=attack*fade*(.40+.60*Math.exp(-age*3));
+      const sway=Math.sin(39*age)*.38+Math.sin(63*age)*.17;
+      const rise=Math.sin(52*age)*.78+Math.sin(31*age)*.29;
+      const kick=attack*(1-smooth(.10,.48,age));
+      result.eye=add(eye,local([sway*strength,rise*strength,-4.2*kick],camera));
+      result.roarAge=age;
+    }
+    return result;
   }
 
   function titanShotFrame(scene,placement,orbit=0){
@@ -252,7 +305,7 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
       focus=blend(focus,player,shift);
     }
     const orientation=bone(eye,focus);
-    let lens=.43;
+    let lens=scene.minLens??.43;
     for(const p of subjects){
       const offset=sub(p,eye),depth=Math.max(10,dot(offset,orientation.forward));
       lens=Math.max(lens,Math.abs(dot(offset,orientation.right))/(depth*aspect*.68),
@@ -382,7 +435,9 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
   }
   return {frame,follow,view,updateDorsal,dorsalView,get intensity(){return intensity;},
     impact(strength){intensity=Math.max(intensity,strength);},
+    // The roar sound starts just before the jaw reaches its widest point.
+    roar(time){roarAt=time+.13;},
     decay(dt){intensity=Math.max(0,intensity-dt*.78);},
-    reset(){intensity=0;nextScout=-Infinity;shotOffset=duelOffset;defeatBearing=victoryPlacement=portraitPlacement=dorsal=lastDorsalAttack=null;}
+    reset(){intensity=0;roarAt=nextScout=-Infinity;shotOffset=duelOffset;defeatBearing=victoryPlacement=portraitPlacement=closeUpPlacement=dorsal=lastDorsalAttack=null;}
   };
 }

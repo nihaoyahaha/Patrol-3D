@@ -67,7 +67,7 @@ export function riggedKaijuController(scene,gltf){
     return [-offset.x,0,offset.z];
   });
 
-  const energy={value:0},defeat={value:0};
+  const energy={value:0},defeat={value:0},revival={value:new THREE.Vector2()};
   const positions=mesh.geometry.attributes.position;
   const sequence=new Float32Array(positions.count),sample=new THREE.Vector3();
   for(let i=0;i<sequence.length;i++){
@@ -85,12 +85,18 @@ export function riggedKaijuController(scene,gltf){
   material.onBeforeCompile=shader=>{
     shader.uniforms.kaijuEnergy=energy;
     shader.uniforms.kaijuDefeat=defeat;
+    shader.uniforms.kaijuRevival=revival;
     shader.vertexShader=("attribute float dorsalSequence; varying float vDorsalSequence;\n"+shader.vertexShader)
       .replace("#include <begin_vertex>","#include <begin_vertex>\nvDorsalSequence=dorsalSequence;");
-    shader.fragmentShader=("uniform float kaijuEnergy,kaijuDefeat; varying float vDorsalSequence;\n"+shader.fragmentShader)
+    shader.fragmentShader=("uniform float kaijuEnergy,kaijuDefeat; uniform vec2 kaijuRevival; varying float vDorsalSequence;\n"+shader.fragmentShader)
       .replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
         float charge=smoothstep(vDorsalSequence*.72,vDorsalSequence*.72+.22,kaijuEnergy);
-        totalEmissiveRadiance*=mix(.52+charge*3.3,.04,kaijuDefeat);`);
+        totalEmissiveRadiance*=mix(.52+charge*3.3,.04,kaijuDefeat);
+        if(kaijuRevival.x>0.){
+          float front=smoothstep(vDorsalSequence*.76,vDorsalSequence*.76+.21,kaijuRevival.y);
+          vec3 ice=vec3(.04,.92,1.48)*length(totalEmissiveRadiance);
+          totalEmissiveRadiance=mix(totalEmissiveRadiance,mix(.05*totalEmissiveRadiance,ice,front),kaijuRevival.x);
+        }`);
     abyssArmor.patchSkin(shader);
   };
   material.customProgramCacheKey=()=>"patrol-rigged-kaiju";
@@ -322,6 +328,12 @@ export function riggedKaijuController(scene,gltf){
     const charge=attack?.spec.kind==="dorsal"?dorsalCharge(sim.time-attack.start):titan.rig.charge??0;
     energy.value=Math.max(charge,.45*clamp((titan.flash-sim.time)*9,0,1));
     defeat.value=titan.dead<0?0:smooth(.30,2.9,sim.time-titan.dead);
+    // Let the warm fin light die out before cold light travels from tail to neck.
+    const form=titan.abyss;
+    if(form.revival){
+      const age=sim.time-form.start;
+      revival.value.set(smooth(.10,.81,sim.time-form.revival.at)*(1-smooth(1.75,2.30,age)),smooth(-.13,.95,age));
+    }else revival.value.set(0,0);
     abyssArmor.update(titan,sim.time,energy.value,defeat.value);
   }
   return {pose,update,footAnchors};

@@ -205,7 +205,7 @@ function refresh(sim){
   const {hp,lag,maxHp,attack}=sim.titan;
   const phase=sim.phaseOf(attack);
   if(!ui.boss.hidden){
-    const altered=sim.titan.abyss.start!==null;
+    const altered=sim.titan.abyss.start!==null&&sim.time>=sim.titan.abyss.start;
     ui.boss.classList.toggle("fighter-health--abyss",altered);
     write("boss-name",altered?"哥斯拉 · 渊晶":"哥斯拉");
     const ratio=updateHealth("boss",bossMeter,hp,maxHp);
@@ -232,7 +232,7 @@ function refresh(sim){
   const giantBreathWarning=sim.groundCombat&&attack?.ground&&attack.spec.kind==="breath"&&phase>=-BREATH_LOCK?
     "原子吐息 · 锁定巨人，格挡或寻找掩体":"";
   let abyssWarning="";
-  if(titanTransforming(sim.titan))abyssWarning="渊晶觉醒 · 晶甲免伤";
+  if(titanTransforming(sim.titan))abyssWarning=sim.time<sim.titan.abyss.start?"第一形态击破":"渊晶觉醒 · 晶甲免伤";
   if(attack?.spec.frost){
     const avoid=attack.ground?"举盾或寻找掩体":"急转并改变高度";
     const cue=attack.hit?"已命中":phase<-BREATH_LOCK?"寒气汇聚":avoid;
@@ -282,7 +282,7 @@ export const boot=(async ()=>{
   const sim=createSimulation(field?.ground,audio.event,scene.harbor?.roof,scene.giantSteps,true);
   sim.selectTitanModel(scene.assetSources[1]==="custom-glb",scene.titanRig);
   const mode=new URLSearchParams(location.search).get("mode");
-  if(mode==="giant"||mode==="abyss"||mode==="ice"||mode==="frost")sim.restart(mode);
+  if(mode==="giant"||mode==="giant-full"||mode==="abyss"||mode==="ice"||mode==="frost")sim.restart(mode);
   const cockpit=createCockpit(ui.instruments);
   const stats={frames:0,lastFrame:0};
   let last=0,dpr=0,width=0,height=0,raf=0,running=true;
