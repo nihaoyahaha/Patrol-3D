@@ -120,6 +120,17 @@ export function createCombatStreaks(scene){
     if(phase>=0&&phase<.37){
       const p=attack.target;
       burst(add(p,[0,9,0]),phase,attack.radius*1.8,ice);
+      // Narrow jets lead the rising ice, then taper away above the tips.
+      for(let i=0;i<23;i++){
+        const seed=i*.618034%1,k=(phase-.085*seed)/(.21+.07*seed);
+        if(k<=0||k>=1)continue;
+        const angle=i*2.4;
+        const start=add(p,mul([Math.sin(angle),0,Math.cos(angle)],attack.radius*(.24+.5*seed)));
+        const spread=attack.radius*(.48+seed*.45);
+        const ray=[Math.sin(angle)*spread,attack.height*(.48+.66*(i%5)/4),Math.cos(angle)*spread];
+        const head=1-(1-k)**2;
+        line(add(start,mul(ray,head*k)),add(start,mul(ray,head)),.12,1.7,ice,.87*(1-k));
+      }
       if(attack.ground){
         for(let i=0;i<2;i++){
           const origin=hands[i].slice();

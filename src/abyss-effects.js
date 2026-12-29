@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import {createCombatStreaks} from "./combat-streaks.js";
+import {createEruption} from "./abyss-eruption.js";
 import {eruptionAttack,rendAttack} from "./abyss.js";
 import {add, clamp, local, mix, smooth, TAU} from "./math.js";
 
@@ -26,7 +27,7 @@ function shardGeometry(){
 function createShards(scene){
   const mesh=new THREE.InstancedMesh(shardGeometry(),new THREE.MeshBasicMaterial({
     vertexColors:true,side:THREE.DoubleSide,fog:false,toneMapped:false
-  }),128); // Up to 79 eruption crystals and 42 fragments on the same frame.
+  }),128); // Awakening, attack warnings, frozen targets and shatter bursts.
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled=false;
   mesh.visible=false;
@@ -139,37 +140,17 @@ function createShards(scene){
       shard(origin,angle,radius,progress*(141+12*(i%8)),length*.15,length,-.32,-.78);
     }
   }
-  function eruption(attack,phase,view){
+  function warning(attack,phase){
     const {target,radius,height}=attack;
-    if(phase<0){
-      // Tall, thin glints trace the danger cylinder even above the skyline.
-      const charge=smooth(-attack.spec.wind,-.1,phase);
-      for(let i=0;i<24;i++){
-        const progress=(i*.381966+phase*1.25+4)%1;
-        const length=(.035+.13*charge)*height*Math.sin(Math.PI*progress);
-        shard(target,i*TAU/24,radius,progress*(height-length),.91+charge,length,0,0);
-      }
-      return;
-    }
-    for(let i=0;i<25;i++){
-      const ring=i===0?0:i<=8?.42:.78;
-      const growth=smooth(0,.115,phase-ring*.09)*(1-smooth(eruptionAttack.hazard+i%4*.045,attack.spec.strike,phase));
-      // Lower the front row so a guarding player stays readable inside the burst.
-      const nearCamera=Math.sin(i*2.4)*view.forward[0]-Math.cos(i*2.4)*view.forward[2]<0;
-      const front=attack.ground&&i>0&&nearCamera;
-      const length=height*growth*(1-ring*(.36+i%3*.14))*(front ? .4 : 1);
-      const width=radius*growth*(i===0 ? .19 : i<=8 ? .14 : .095);
-      const tilt=Math.atan2(radius*ring*.25,height);
-      shard(target,i*2.4,ring*radius,-6,width,length+6,tilt,0);
-    }
-    for(let i=0;i<54;i++){
-      const progress=clamp(phase/(.58+.08*(i%7)),0,1);
-      const length=(4+i%9)*Math.sin(progress*Math.PI);
-      const lift=4*progress*(1-progress)*Math.min(201,height)*(.32+i%6*.143);
-      shard(target,i*2.4,radius*(.38+progress*(.49+.09*(i%6))),lift,length*.17,length,progress*3.5,i);
+    // Tall, thin glints trace the danger cylinder even above the skyline.
+    const charge=smooth(-attack.spec.wind,-.1,phase);
+    for(let i=0;i<24;i++){
+      const progress=(i*.381966+phase*1.25+4)%1;
+      const length=(.035+.13*charge)*height*Math.sin(Math.PI*progress);
+      shard(target,i*TAU/24,radius,progress*(height-length),.91+charge,length,0,0);
     }
   }
-  return {rise,eruption,volley,frost,frozen,shatter,begin(){
+  return {rise,warning,volley,frost,frozen,shatter,begin(){
     mesh.visible=false;
     mesh.count=0;
   },commit(){
@@ -181,18 +162,19 @@ function createShards(scene){
 }
 
 function createWave(scene){
-  const uniforms={opacity:{value:0},charge:{value:0},locked:{value:0},warning:{value:0}};
+  const uniforms={opacity:{value:0},charge:{value:0},locked:{value:0},warning:{value:0},impact:{value:-1}};
   const material=new THREE.ShaderMaterial({
     uniforms,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
     vertexShader:`
+      uniform float impact;
       varying vec2 localPoint;
       void main(){
-        localPoint=position.xy;
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        localPoint=position.xy*(impact>=0.?1.65:1.);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(localPoint,0.,1.);
       }`,
     fragmentShader:`
       varying vec2 localPoint;
-      uniform float opacity,charge,locked,warning;
+      uniform float opacity,charge,locked,warning,impact;
       void main(){
         float radius=length(localPoint);
         float angle=atan(localPoint.y,localPoint.x);
@@ -205,6 +187,21 @@ function createWave(scene){
         vec3 hue=mix(vec3(.016,.53,1.2),vec3(1.8,.48,.027),locked);
         vec3 glow=hue*(halo*.65+front*.9+warning*(teeth+fill));
         glow+=mix(vec3(.47,.92,1.),vec3(1.,.94,.47),locked)*rim;
+        if(impact>=0.){
+          // The bright boundary stays at the hit radius while a much softer
+          // shock front sweeps out across the street and lights the cracks.
+          float blast=1.-smoothstep(0.,.42,impact);
+          float travel=1.-pow(max(0.,1.-impact*2.65),2.);
+          float grain=sin(angle*19.+radius*2.)*.024+sin(angle*41.-radius*5.)*.018;
+          float wave=abs(radius+grain-1.85*travel);
+          float fork=angle*2.86479+.26*abs(fract(radius*4.+sin(angle*9.))-.5);
+          float fissure=abs(fract(fork+.17*sin(fork*2.094))-.5);
+          float cut=1.-smoothstep(.0,.065,fissure);
+          float reach=1.-smoothstep(1.1,1.82,radius+.22*sin(angle*13.));
+          glow+=vec3(.035,.62,1.76)*reach*(.63*cut+.12)*smoothstep(0.,.1,impact);
+          glow+=vec3(.16,1.26,2.7)*blast*(exp(-19.*wave)+.3*exp(-4.*wave));
+          glow+=vec3(.7,2.1,3.5)*exp(-impact*13.)*(1.-smoothstep(.42,1.35,radius));
+        }
         gl_FragColor=vec4(glow,opacity);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -215,7 +212,7 @@ function createWave(scene){
   mesh.renderOrder=6;
   mesh.visible=false;
   scene.add(mesh);
-  return {hide(){mesh.visible=false;},show(origin,radius,opacity,charge=null,locked=false){
+  return {hide(){mesh.visible=false;},show(origin,radius,opacity,charge=null,locked=false,impact=-1){
     mesh.visible=true;
     mesh.position.set(origin[0],origin[1]+2,-origin[2]);
     mesh.scale.setScalar(radius);
@@ -223,6 +220,7 @@ function createWave(scene){
     uniforms.charge.value=charge??0;
     uniforms.warning.value=charge===null?0:1;
     uniforms.locked.value=locked?1:0;
+    uniforms.impact.value=impact;
   }};
 }
 
@@ -298,6 +296,7 @@ function createClawTrail(scene,index){
 
 export function createAbyssEffects(scene){
   const shards=createShards(scene),wave=createWave(scene);
+  const eruption=createEruption(scene);
   const streaks=createCombatStreaks(scene);
   const trails=[createClawTrail(scene,0),createClawTrail(scene,1)];
   function update(sim,exterior){
@@ -306,6 +305,8 @@ export function createAbyssEffects(scene){
     const live=sim.titanVisible&&titan.dead<0&&titan.abyss?.start!=null;
     const attack=live?titan.attack:null;
     const phase=attack?sim.phaseOf(attack):0;
+    const slam=attack?.spec.kind==="eruption"&&attack.target?attack:null;
+    eruption(slam,phase,slam?sim.view:null);
     for(const trail of trails)trail(titan,attack?.spec.kind==="rend"?attack:null,phase);
     wave.hide();
     shards.begin();
@@ -319,15 +320,15 @@ export function createAbyssEffects(scene){
       shards.frost(titan.rig.mouth,phase,sim.breathBeam);
     }else if(attack?.spec.ice){
       shards.volley(sim.dorsalRays);
-    }else if(attack?.spec.kind==="eruption"&&attack.target){
+    }else if(slam){
       if(phase<0){
         const charge=smooth(-attack.spec.wind,0,phase);
         wave.show(attack.target,attack.radius,.64+charge*.36,charge,phase>=-eruptionAttack.lock);
+        shards.warning(attack,phase);
       }else{
         const fade=smooth(eruptionAttack.hazard,attack.spec.strike,phase);
-        wave.show(attack.target,attack.radius*(1+fade*.53),1-fade);
+        wave.show(attack.target,attack.radius,1-fade,null,false,phase);
       }
-      shards.eruption(attack,phase,sim.view);
     }
     if(sim.freeze)shards.frozen(sim,exterior);
     for(const ring of sim.heatRings)if(ring.iceBreak)shards.shatter(ring.p,sim.time-ring.t);

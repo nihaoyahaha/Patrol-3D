@@ -39,6 +39,7 @@ export function riggedKaijuController(scene,gltf){
   const tail=tailJoints.map(name=>find("tailJ"+name+"_JNT"));
   const limbs=["l","r"].map((side,index)=>({
     id:index===0?"L":"R",
+    fingers:["Ind","Mid","Pnky"].map(name=>find(side+"_fng"+name+"JC_JNT")),
     thigh:find(side+"_legJA_JNT"),shin:find(side+"_legJB_JNT"),foot:find(side+"_footJA_JNT"),
     arm:find(side+"_armJA_JNT"),fore:find(side+"_armJB_JNT"),
     hand:find(side+"_handJA_JNT"),claw:find(side+"_handJB_JNT")
@@ -76,7 +77,8 @@ export function riggedKaijuController(scene,gltf){
   }
   mesh.geometry.setAttribute("dorsalSequence",new THREE.BufferAttribute(sequence,1));
   const material=mesh.material.clone();
-  const abyssArmor=createAbyssArmor(mesh,{size,head,neck,chest,belly,hips,limbs,tail});
+  const eyes=[find("l_eyeJA_JNT"),find("r_eyeJA_JNT")];
+  const abyssArmor=createAbyssArmor(mesh,{size,head,eyes,neck,chest,belly,hips,limbs,tail,upperLipVertex});
   mesh.material=material;
   mesh.castShadow=mesh.receiveShadow=true;
   mesh.frustumCulled=false;
@@ -99,7 +101,7 @@ export function riggedKaijuController(scene,gltf){
         }`);
     abyssArmor.patchSkin(shader);
   };
-  material.customProgramCacheKey=()=>"patrol-rigged-kaiju";
+  material.customProgramCacheKey=()=>"patrol-rigged-kaiju-v2";
   const rim=addActorRim([material],.48);
   const actor=new THREE.Group(),normalized=new THREE.Group();
   actor.name="Rigged Titan";
