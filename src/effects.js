@@ -151,13 +151,13 @@ function beamMesh(scene,hot,capacity=1){
   geometry.setAttribute("uv",new THREE.BufferAttribute(uvs,2));
   geometry.setDrawRange(0,0);
   const uniforms={hot:{value:hot?1:0},clock:{value:0},softEnds:{value:0},zeperion:{value:0},
-    streetFire:{value:0},dorsal:{value:dorsal?1:0}};
+    streetFire:{value:0},dorsal:{value:dorsal?1:0},frost:{value:0}};
   const material=new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms,
     vertexShader:`attribute vec4 beamStyle;varying vec2 v;varying vec4 beam;void main(){
       v=uv;beam=beamStyle;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
     }`,
     fragmentShader:`
-    varying vec2 v;varying vec4 beam;uniform float hot,clock,softEnds,zeperion,streetFire,dorsal;
+    varying vec2 v;varying vec4 beam;uniform float hot,clock,softEnds,zeperion,streetFire,dorsal,frost;
     void main(){
       float x=abs(v.x-.5)*2.;
       float along=mix(v.y,v.y*beam.w*.001,dorsal);
@@ -171,12 +171,24 @@ function beamMesh(scene,hot,capacity=1){
       white=mix(white,vec3(5.8,4.5,6.3),streetFire);
       hue=mix(hue,vec3(2.25,.018,.12),dorsal);
       white=mix(white,vec3(3.6,.17,.33),dorsal);
+      if(frost>0.){
+        float streak=sin(v.y*62.-clock*26.+x*7.);
+        float edge=exp(-32.*abs(x-.45-.07*streak));
+        hue=vec3(.015,.92,3.25);
+        white=vec3(1.12,3.8,5.6);
+        core=exp(-x*x*92.);
+        shell=1.05*exp(-x*x*13.)+edge*.58;
+        glow*=1.65;
+        flow=frost*(.94+.10*streak);
+      }
       float envelope=mix(1.,smoothstep(0.,.13,v.y)*(1.-smoothstep(.62,1.,v.y)),softEnds);
       float corona=exp(-10.*abs(x-.45))*(.44+.42*sin(v.y*87.-clock*29.));
       float tip=(v.y-.93)*15.;
       float front=beam.z*exp(-tip*tip-x*x*9.);
       float a=max(core,max(shell*mix(.86,.57,hot),glow*.57+corona*zeperion*.49))*envelope*beam.x*
         (1.-streetFire*smoothstep(.965,1.,v.y))*(1.+front*.28);
+      // Fade the near end when a strafing pass crosses the chase camera.
+      if(frost>0.)a*=mix(.13,1.,smoothstep(35.,165.,1./gl_FragCoord.w));
       if(a<.007)discard;
       gl_FragColor=vec4((white*(core*1.21+front*.55)+hue*(shell*mix(1.51,1.14,hot)+glow)+vec3(.30,.29,2.2)*corona*zeperion)*flow,a);
       #include <tonemapping_fragment>
@@ -208,7 +220,8 @@ function beamMesh(scene,hot,capacity=1){
     uniforms.clock.value=time;
     uniforms.softEnds.value=source.softEnds??0;
     uniforms.zeperion.value=source.zeperion?1:0;
-    uniforms.streetFire.value=dorsal||source.piercing?1:0;
+    uniforms.streetFire.value=dorsal||source.piercing&&!source.frost?1:0;
+    uniforms.frost.value=source.frost?1+source.crest*.24:0;
   };
 }
 function surfaceMarks(scene,max,ring){
@@ -432,7 +445,7 @@ export function createEffects(scene){
     }
     for(const beam of [blue,sim.breathBeam]){
       if(!beam)continue;
-      const hue=beam.piercing?"#bb82ff":beam.hot?"#ff8774":"#69ecff";
+      const hue=beam.frost?"#48e2ff":beam.piercing?"#bb82ff":beam.hot?"#ff8774":"#69ecff";
       if(beam.spiral){
         const axis=unit(sub(beam.end,beam.from)),side=unit(cross(axis,[0,1,.01])),up=cross(side,axis);
         const helix=(i,offset)=>{
@@ -452,8 +465,8 @@ export function createEffects(scene){
         const impacts=beam.impacts??(beam.contact?[beam.contact]:[]);
         for(const [i,p] of impacts.entries()){
           const flare=.74+.26*Math.sin(t*67+i*2.73);
-          light.emit(p,beam.piercing?12*flare:6.6,"#ffac69",.73,beam.piercing?3.4:2.35);
-          light.emit(p,beam.piercing?5.5:2.5,"#fff7d9",.92,4.4);
+          light.emit(p,beam.piercing?12*flare:6.6,beam.frost?"#47dfff":"#ffac69",.73,beam.piercing?3.4:2.35);
+          light.emit(p,beam.piercing?5.5:2.5,beam.frost?"#ecffff":"#fff7d9",.92,4.4);
         }
       }
       for(let i=0;i<(beam.hot?21:18);i++){
@@ -466,7 +479,7 @@ export function createEffects(scene){
   function dorsalEffects(sim,eye,t){
     const attack=sim.titan.attack;
     const dorsal=attack?.spec.kind==="dorsal";
-    const rays=dorsal?sim.dorsalRays:[];
+    const rays=dorsal&&!attack.spec.ice?sim.dorsalRays:[];
     dorsalLasers(rays,eye,t);
     if(!dorsal)return;
     for(const ray of rays){
@@ -894,7 +907,10 @@ export function createEffects(scene){
     const phase=sim.phaseOf(a),cue=titanCue(a.spec.kind,phase,a.ground);
     if(a.spec.kind==="breath"&&phase<0){
       const at=sim.titan.rig.mouth,charge=smooth(0,a.spec.wind,t-a.start);
-      light.emit(at,5+charge*6,"#ff697e",.43+charge*.51,2.8);
+      if(a.spec.frost){
+        light.emit(at,8+charge*21,"#138fff",charge*.72,3.5);
+        light.emit(at,3+charge*9,"#c4ffff",charge,5.2);
+      }else light.emit(at,5+charge*6,"#ff697e",.43+charge*.51,2.8);
     }else if(a.spec.kind==="tail"&&(!a.ground||phase<0)){
       const k=clamp(phase/a.spec.strike,0,1);
       const committed=cue==="sweep";

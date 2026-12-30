@@ -4,6 +4,7 @@ import {strikeOf} from "./giant-combat.js";
 import {attackClipName,attackClipNames,sampleAttackClip} from "./giant-clips.js";
 import {angle,blend,clamp,mix,smooth} from "./math.js";
 import {tigaConfig} from "./tiga-config.js";
+import {applyTigaSurface} from "./tiga-surface.js";
 import {createTigaHandPose} from "./tiga-hand-pose.js";
 import {createTigaFistCorrective} from "./tiga-fist-corrective.js";
 import {ZEPERION_WIND,ZEPERION_STRIDE,zeperionPose} from "./zeperion.js";
@@ -57,7 +58,7 @@ function makeLimbSolver(){
 export function createTigaAnimation({scene,animations},steps,dj=false){
   const rig=new THREE.Group();
   const model=scene,body=new THREE.Group(),materials=new Set();
-  const lamps={value:new THREE.Vector4()};
+  const lamps={value:new THREE.Vector4()},frost={value:0};
   body.add(model);rig.add(body);
   const mixer=new THREE.AnimationMixer(model);
   const actions=new Map(animations.map(clip=>[clip.name,mixer.clipAction(clip)]));
@@ -101,52 +102,12 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
       node.frustumCulled=false;
       node.castShadow=node.receiveShadow=true;
       for(const material of Array.isArray(node.material)?node.material:[node.material]){
-        material.emissive.setRGB(.58,.83,1);
-        material.emissiveIntensity=0;
         materials.add(material);
       }
     }
   });
   if(!mesh)throw new Error("未找到巨人蒙皮");
-  if(dj){
-    const detailMaps=new Set([...materials].flatMap(material=>[material.normalMap,material.roughnessMap,material.metalnessMap]));
-    for(const map of detailMaps){
-      const source=map?.image;
-      if(!source||Math.max(source.width,source.height)<=2048)continue;
-      const ratio=2048/Math.max(source.width,source.height),image=document.createElement("canvas");
-      image.width=Math.round(source.width*ratio);image.height=Math.round(source.height*ratio);
-      const context=image.getContext("2d");
-      if(!context)continue;
-      context.imageSmoothingQuality="high";
-      context.drawImage(source,0,0,image.width,image.height);
-      map.image=image;map.needsUpdate=true;
-    }
-  }
-  for(const material of materials){
-    material.customProgramCacheKey=()=>dj?"patrol-dj-surface-lamps":"patrol-tiga-surface-lamps";
-    material.onBeforeCompile=shader=>{
-      shader.uniforms.tigaLamps=lamps;
-      shader.vertexShader="varying vec3 lampRestPosition;\n"+shader.vertexShader.replace(
-        "#include <begin_vertex>","#include <begin_vertex>\nlampRestPosition=position;");
-      // Rest-space masks follow the original surfaces through the Mixamo skinning.
-      shader.fragmentShader="uniform vec4 tigaLamps; varying vec3 lampRestPosition;\n"+shader.fragmentShader.replace(
-        "#include <emissivemap_fragment>",`#include <emissivemap_fragment>
-          if(lampRestPosition.y>.80&&lampRestPosition.z>.035){
-            vec3 p=lampRestPosition;
-            float face=step(.972,p.y)*step(p.y,1.023)*step(abs(p.x),.056);
-            float gold=min(diffuseColor.r,diffuseColor.g);
-            float eyes=face*smoothstep(.62,.93,gold)*smoothstep(.10,.27,gold-diffuseColor.b);
-            vec3 crystalRegion=(p-vec3(.004,1.042,.065))/vec3(.008,.014,.012);
-            float crystal=1.-smoothstep(.39,1.,length(crystalRegion));
-            vec3 timerRegion=(p-vec3(.008,.857,.072))/vec3(.027,.018,.022);
-            float cyan=smoothstep(.12,.37,diffuseColor.g-diffuseColor.r)*smoothstep(.18,.43,diffuseColor.b-diffuseColor.r);
-            float clock=cyan*(1.-smoothstep(.62,1.02,length(timerRegion)));
-            vec3 timeColor=mix(vec3(.19,1.04,2.35),vec3(2.85,.19,.09),tigaLamps.w);
-            totalEmissiveRadiance+=tigaLamps.x*(eyes*vec3(1.90,1.47,.74)+crystal*vec3(.30,1.09,2.44))*tigaLamps.y;
-            totalEmissiveRadiance+=clock*timeColor*tigaLamps.z;
-          }`);
-    };
-  }
+  applyTigaSurface(materials,dj,lamps,frost);
   const find=name=>mesh.skeleton.bones.find(b=>b.name.endsWith(name));
   const legs=["Left","Right"].map(side=>{
     const joints=["UpLeg","Leg","Foot"].map(part=>find(side+part));
@@ -188,7 +149,9 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
     }
     action=next;previousSwing=swing;
   }
+  let heldPose=null;
   function reset(){
+    heldPose=null;
     controlled.forEach((bone,i)=>bone.quaternion.copy(animatedRotations[i]));
     hips.position.copy(animatedHips);
     for(const hand of handPoses)hand.restoreAnimation();
@@ -384,9 +347,21 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
       ankle.quaternion.slerp(ankleRotation.premultiply(ankleParent),.88).normalize();
     }
   }
-  function animate(sim){
+  function animate(sim,ice=null){
     if(generation!==sim.cityDamage.generation){reset();generation=sim.cityDamage.generation;}
-    const g=sim.giant,time=sim.time,swing=g.swing,move=swing?strikeOf(swing):null;
+    frost.value=ice?smooth(0,.23,sim.time-ice.at)*smooth(0,.18,ice.until-sim.time):0;
+    // Evaluate the hit tick once, even if multiple simulation ticks preceded this draw.
+    // Leave the final skinned pose (including IK, wrists and fingers) in place until thaw.
+    if(ice&&heldPose?.ice===ice){
+      lastTime=sim.time;
+      return heldPose.markers;
+    }
+    const markers=samplePose(sim,ice?.pose??sim.giant,ice?.at??sim.time);
+    heldPose=ice?{ice,markers}:null;
+    return markers;
+  }
+  function samplePose(sim,g,time){
+    const swing=g.swing,move=swing?strikeOf(swing):null;
     const down=g.phase==="down",fallAge=down?time-g.fall:0;
     const reaction=g.reaction,hitAction=reaction?actions.get(reaction.clip):null;
     const roll=g.phase==="giant"&&g.forwardRoll,rollAge=roll?time-roll.at:0;
@@ -396,7 +371,7 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
     const step=g.phase==="giant"&&g.moveStep&&g.moveStep.blocked<.09?g.moveStep:null;
     const firstPose=lastTime===null;
     const dt=firstPose?0:Math.max(0,time-lastTime);
-    lastTime=time;
+    lastTime=sim.time;
     controlled.forEach((bone,i)=>bone.quaternion.copy(animatedRotations[i]));
     hips.position.copy(animatedHips);
     for(const hand of handPoses)hand.restoreAnimation();

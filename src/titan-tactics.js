@@ -1,14 +1,15 @@
+import {abyssMovement} from "./abyss.js";
 import {angle,mix,smooth} from "./math.js";
 import {dorsalCooldown} from "./titan-dorsal.js";
 import {rushAttack,rushLock,rushMotion} from "./titan-melee.js";
 
-const recovery={tail:.97,rush:1.16,breath:1.03,dorsal:1.62};
-const cooldown={tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown};
+const recovery={rend:1.05,eruption:1.26,tail:.97,rush:1.16,breath:1.03,dorsal:1.62};
+const cooldown={rend:6.4,eruption:10.6,tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown};
 export const titanGuard={windup:.16,hold:.64,recovery:.44,cooldown:6.5,damageScale:.35,frontAngle:1.02,
   pressureWindow:4,requiredHits:2,range:158};
 
 export function createTitanTactics(time){
-  return {ready:{tail:time,rush:time,breath:time,dorsal:time},last:null,
+  return {ready:{rend:time,eruption:time,tail:time,rush:time,breath:time,dorsal:time},last:null,
     recoverUntil:time,stepAt:time+.85,stepUntil:time,stepSide:1,
     guardAt:-Infinity,guardHitAt:-Infinity,meleePressure:0,lastMeleeHit:-Infinity};
 }
@@ -86,6 +87,10 @@ export function finishTitanAttack(state,kind,time,hit){
 export function groundTitanMovement(titan,time,delta,dist,phase){
   const state=titan.tactics,face=Math.atan2(delta[0],delta[2]);
   const bearing=angle(face-titan.yaw);
+  if(titan.abyss?.active&&!titanGuardPhase(state,time)){
+    const plan=abyssMovement(titan,time,face,dist,phase);
+    if(plan)return plan;
+  }
   if(titan.attack){
     const attack=titan.attack,{kind}=attack.spec;
     if(kind==="rush"){

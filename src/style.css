@@ -220,6 +220,16 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
   --bar-origin: right;
   grid-column: 3;
 }
+.fighter-health--abyss {
+  --hp-ink: #dcfcff;
+  --hp-core: #389cdf;
+  --hp-edge: #71edff;
+  --hp-shadow: #303882;
+}
+.fighter-health--abyss .health-lag { background: #c0ebff; }
+.fighter-health--boss.fighter-health--abyss .health-caption {
+  background: linear-gradient(270deg, #061e38f5, #171832cb);
+}
 .health-caption {
   display: flex;
   align-items: center;
@@ -324,6 +334,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2p
   border-block-end: 1px solid #b58b6d;
 }
 .battle-warning.firing { color: #ffb59e; border-color: #e17c67; }
+.battle-warning.frozen { color: #d8faff; background: #092842ed; border-color: #64dcff; box-shadow: inset 0 0 12px #44bcff35; font-variant-numeric: tabular-nums; }
 @media (pointer: fine) {
   .battle-warning.charging { position: relative; min-width: min(195px,100%); border-color: #7d4742; }
   .battle-warning.charging::after {

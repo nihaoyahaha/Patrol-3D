@@ -138,15 +138,17 @@ export function createLightGiant(scene,custom){
     get eyes(){return eyes;},get crystal(){return crystal;},get feet(){return feet;},get specialRig(){return specialRig;},
     get animationName(){return art.animationName??null;},update(sim){
 
-    const g=sim.giant,time=sim.time;
+    const ice=sim.freeze?.ground?sim.freeze:null;
+    const g=ice?.pose??sim.giant,time=ice?.at??sim.time;
     muzzle=timer=crystal=specialRig=null;eyes=[];feet=[];
     rim(sim.tokyoActive);
     root.visible=g.phase==="giant"||g.phase==="down"||sim.awakeningRevealed;
     if(!root.visible){if(art.animationName)art.reset();return;}
     transformPart(root,g.p,axes(g.yaw,0),g.scale);
     if(art.mixamo){
-      const pose=art.animate(sim);
+      const pose=art.animate(sim,ice);
       ({beam:muzzle,timer,eyes,crystal,feet,specialRig}=pose);
+      if(ice)muzzle=specialRig=null;
       return;
     }
     const down=g.phase==="down";
@@ -195,7 +197,7 @@ export function createLightGiant(scene,custom){
       if(g.phase==="giant")solveLeg(limb,g.feet?.[side<0?0:1],g.yaw,(1-airborne)*(1-(side>0&&swing?.index===2?Math.max(wind,punch):0)));
     }
     paint(charging*(.24+.15*Math.sin(time*77)),beam,Number(down),time);
-    if(beam>.05&&art.beamOrigin)muzzle=art.beamOrigin();
+    if(!ice&&beam>.05&&art.beamOrigin)muzzle=art.beamOrigin();
     const chest=art.chest??waist;
     timer=down?null:marker(chest,0,art.chest?7:24,-19);
     if(sim.tokyoActive){

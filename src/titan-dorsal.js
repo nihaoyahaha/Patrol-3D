@@ -1,7 +1,36 @@
-import {angle,clamp,smooth} from "./math.js";
+import {add,angle,clamp,dot,mul,smooth,sub,unit,TAU} from "./math.js";
 
 export const dorsalAttack={kind:"dorsal",label:"背鳍齐射",wind:2.25,strike:3,range:1540,ceiling:850};
 export const dorsalCooldown=17.5;
+// The last spears keep flying after the fins stop firing.
+const iceSpeed=900,iceDuration=3;
+export const iceVolley={
+  ...dorsalAttack,label:"冰雷齐射",ice:true,interval:.2,stepsPerPass:5,speed:iceSpeed,count:3,
+  duration:iceDuration,strike:iceDuration+dorsalAttack.range/iceSpeed
+};
+
+// Snapshot the sockets and aim once per wave. The spears never track in flight.
+export function iceWave(tips,target,velocity,wave){
+  const {count,interval,speed,range,stepsPerPass}=iceVolley;
+  // The first sockets run along the tail. Launch from the three tall back plates.
+  const fins=tips.slice(-3);
+  const lead=fins[Math.floor(fins.length/2)];
+  // The middle fin leads the moving target. Solve |offset + velocity*t| = speed*t.
+  const offset=sub(target,lead),along=dot(offset,velocity);
+  const closing=speed*speed-dot(velocity,velocity);
+  const eta=closing>0?(along+Math.sqrt(along*along+closing*dot(offset,offset)))/closing:0;
+  const aim=unit(add(offset,mul(velocity,Math.min(eta,range/speed))));
+  const bearing=Math.atan2(aim[0],aim[2]);
+  // Two opposite flanking spears sweep the full circle together each second.
+  const turn=(wave%stepsPerPass)/stepsPerPass;
+  return Array.from({length:count},(_,i)=>{
+    const origin=i===0?lead:i===1?fins[0]:fins.at(-1);
+    const angle=bearing+(i-1.5+turn)*TAU/2;
+    const pitch=[.19,-.26,.43,-.11][(i+wave)%4];
+    const direction=i===0?aim:unit([Math.sin(angle),pitch,Math.cos(angle)]);
+    return {origin,direction,start:wave*interval,index:wave*count+i,distance:0};
+  });
+}
 export const dorsalPlantTime=.56;
 export const dorsalTurnEnd=1.68;
 export const dorsalCameraLead=2.08;

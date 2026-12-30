@@ -270,6 +270,8 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
   }
   function move(dt,time,input,boss,carriedVelocity=null){
     if(hero.reaction&&time>=hero.reaction.until)hero.reaction=null;
+    // Hold the world transform too, including mid-kick height. Resume gravity on thaw.
+    if(hero.reaction?.frozen)return "";
     const launch=hero.reaction?.launch,roll=hero.forwardRoll,forwardMove=roll??hero.throwing;
     const launchAge=launch?time-hero.reaction.at:0;
     const forwardAge=forwardMove?time-forwardMove.at:0;

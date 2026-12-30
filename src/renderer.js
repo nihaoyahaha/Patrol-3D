@@ -6,6 +6,7 @@ import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {buildLibrary,configureAsset,fighterParts,kaijuParts,missileParts,normalizePart,transformPart,vector} from "./models.js";
 import {createLandscape,sunlight} from "./landscape.js";
 import {loadHarbor,harborReflection} from "./harbor.js";
+import {createAbyssEffects} from "./abyss-effects.js";
 import {createEffects} from "./effects.js";
 import {createAirbase,createLandingGear} from "./airbase.js";
 import {createLightGiant} from "./light-giant-model.js";
@@ -57,10 +58,11 @@ function postProcessing(renderer){
   const output=new THREE.ShaderMaterial({vertexShader:quadVertex,depthTest:false,depthWrite:false,
     uniforms:{image:{value:hdr.texture},lights:{value:bright.texture},pixel:{value:new THREE.Vector2()},subpixel:{value:.76},
       heatZones:{value:Array.from({length:4},()=>new THREE.Vector4())},heatClock:{value:0},heatOn:{value:false},
-      fastAA:{value:false}},fragmentShader:`
+      roarWave:{value:new THREE.Vector3(0,0,-1)},fastAA:{value:false}},fragmentShader:`
       uniform sampler2D image;uniform sampler2D lights;
       uniform vec2 pixel;uniform float subpixel;varying vec2 vUv;
       uniform vec4 heatZones[4];uniform float heatClock;uniform bool heatOn;
+      uniform vec3 roarWave;
       uniform bool fastAA;
       ${radiance}
       float luma(vec3 rgb){
@@ -121,6 +123,14 @@ function postProcessing(renderer){
         float offset=min(.56,max(edge,tiny*tiny*subpixel));
         return offset>.009?sceneColor(uv+normal*offset):center;
       }
+      // A compressed leading edge and a softer wake refract the scene in opposite directions.
+      vec2 pressure(float radius,float age){
+        float power=smoothstep(0.,.10,age)*(1.-smoothstep(.31,.87,age));
+        float d=radius-(.075+1.42*age);
+        float crest=exp(-abs(d)*28.);
+        float wake=exp(-abs(d+.065)*21.);
+        return power*vec2(wake-crest,.82*exp(-abs(d)*128.)+.32*crest+.19*wake);
+      }
       void main(){
         vec3 glare=cleanRadiance(texture2D(lights,vUv).rgb);
         vec2 sampleUV=vUv;
@@ -137,7 +147,20 @@ function postProcessing(renderer){
             sampleUV+=pixel*heat*vec2(wave+sin(317.*vUv.y-heatClock*6.4)*.58,.68*cos(vUv.x*123.+wave));
           }
         }
-        vec3 color=filtered(sampleUV)+glare*.22;
+        float mist=0.;
+        if(roarWave.z>=0.){
+          vec2 offset=vUv-roarWave.xy;
+          vec2 radial=offset*vec2(pixel.y/pixel.x,1.);
+          float r=max(.001,length(radial));
+          float a=atan(radial.y,radial.x);
+          float grain=sin(13.*a+roarWave.z*6.)*.6+sin(29.*a-roarWave.z*9.)*.4;
+          float radius=r*(1.+.013*grain);
+          vec2 shock=pressure(radius,roarWave.z)+.55*pressure(radius,roarWave.z-.46);
+          shock*=smoothstep(.095,.21,r);
+          sampleUV+=offset/r*shock.x*.023;
+          mist=shock.y*(.85+.3*grain);
+        }
+        vec3 color=filtered(sampleUV)+glare*.22+mist*vec3(.18,.48,.68);
         float falloff=smoothstep(.27,.81,length((vUv-.5)*vec2(1.,.79)));
         color*=vec3(1.014,1.,.979)*(1.-falloff*.095);
         gl_FragColor=vec4(color,1.);
@@ -160,8 +183,15 @@ function postProcessing(renderer){
     output.uniforms.subpixel.value=samples>0?.43:.76;
     output.uniforms.fastAA.value=Boolean(profile.fastAA);
   }
-  function draw(scene,camera,heatSources,time){
+  function draw(scene,camera,heatSources,time,roarAge,mouth){
     const uniforms=output.uniforms;
+    const wave=uniforms.roarWave.value;
+    wave.z=-1;
+    if(roarAge!=null&&mouth){
+      vector(mouth,wave).project(camera);
+      if(Math.abs(wave.z)<=1)wave.set(wave.x*.5+.5,wave.y*.5+.5,roarAge);
+      else wave.z=-1;
+    }
     uniforms.heatOn.value=!!heatSources?.some(zone=>zone.w>0);
     if(uniforms.heatOn.value){
       uniforms.heatZones.value=heatSources;
@@ -372,6 +402,7 @@ export async function createRenderer(canvas,field,progress){
   const missilePool=[], cap=20;
   const missile=buildLibrary("Weapon",missileParts());
   const effects=createEffects(scene);
+  const abyssEffects=createAbyssEffects(scene);
   const forward=new THREE.Vector3(),displaySize=new THREE.Vector2(),worldSize=new THREE.Vector2();
   let quality=0,qualityTime=0,renderScale=1,frameAverage=1/48,frame=0,fighterVisible=true;
   let night=null;
@@ -480,6 +511,7 @@ export async function createRenderer(canvas,field,progress){
       if(pivots["Elevator_"+side])pivots["Elevator_"+side].rotation.x=flight.pitch*.26;
     }
     titan.update(sim);
+    abyssEffects.update(sim,exterior);
     hero.update(sim);
     if(night)tokyo.update(sim,camera,renderProfiles[quality].streetDetail,hero.feet,tracking,lookTime);
     const mounted=air&&exterior&&!crash?sim.mounts.flatMap((p,i)=>sim.time>=sim.rackVisibleAt[i]?[{p:add(flight.p,local(p,axes)),axis:axes}]:[]):[];
@@ -493,7 +525,7 @@ export async function createRenderer(canvas,field,progress){
     effects.update(sim,view,exterior,worldSize.y,hero.beamOrigin,hero.timerOrigin,hero.eyes,hero.crystal,hero.specialRig);
     positionShadow(sim);
     if(!night)reflect?.(camera,quality);
-    pipeline.draw(scene,camera,night?tokyo.heatSources:null,lookTime);
+    pipeline.draw(scene,camera,night?tokyo.heatSources:null,lookTime,view.roarAge,sim.titan.rig?.mouth);
   }
   async function prepare(sim){
     if(!sim.tokyoActive)return;
