@@ -336,4 +336,3 @@ export function createAbyssEffects(scene){
   }
   return {update};
 }
-
