@@ -154,14 +154,14 @@ function refresh(sim){
   hide("flight-controls",!air);
   hide("giant-controls",!ground);
   hide("forward-roll-hint",!sim.giantForwardRollAvailable);
-  write("giant-practice",sim.giantPractice?"重开巨人战":"巨人对战");
+  write("giant-practice",sim.uprootPractice?"重试拔楼":sim.giantPractice?"重开巨人战":"巨人对战");
   const atHQ=!sim.flying||sim.missionPhase==="takeoff";
   const cityUnderAttack=Boolean(sim.titan.attack?.raid);
   write("district-name",atHQ?"TCP 总部":sim.crossingBay?"东京湾":"东京市中心");
   write("district-detail",atHQ?(cityUnderAttack?"东京遭袭":"夜间紧急出击"):sim.crossingBay?"跨海航行":sim.enRoute?"城区遭袭":"闹市交战");
   hide("victory",!ended);
   if(ended){
-    write("again",sim.giantPractice?"再战巨兽":"从基地再次出击");
+    write("again",sim.uprootPractice?"重试拔楼":sim.giantPractice?"再战巨兽":"从基地再次出击");
     write("quick-replay",sim.giantPractice?"基地出击":"直接再战");
     write("victory-title",sim.won?"战斗胜利":"任务失败");
     write("result-label",sim.won?"目标已消灭":crashing?"战机坠毁":"能量耗尽");
@@ -251,6 +251,14 @@ function refresh(sim){
   if(attack?.spec.kind==="rend"){
     abyssWarning=phase<0?"交叉爪击 · "+defense:phase<attack.spec.second?"交叉爪击 · 注意第二爪":"交叉爪击 · 收招";
   }
+  if(attack?.spec.kind==="uproot"){
+    const age=sim.time-attack.start,result=sim.uproot?.result;
+    const response=broken?"侧移躲开":"侧移或格挡";
+    const feedback={giant:"楼体碎裂 · 击飞",shield:"屏障抵挡",intercept:"成功拦截",building:"撞毁建筑",ground:"重掷落空"};
+    const cue=feedback[result]??(age<attack.spec.grab?"巨兽正接近大楼":age<attack.spec.tear?"正在拔楼":
+      !attack.locked?"准备躲避":phase<0?"方向锁定 · "+response:response);
+    abyssWarning=attack.spec.label+" · "+cue;
+  }
   const attackWarning=attack?.shattered?"碎冰击飞 · "+attack.spec.label:
     abyssWarning||dorsalWarning||flightBreathWarning||giantBreathWarning||(attack?.streetSweep?streetWarning:attack?.raid?
     (phase<0?"巨兽正蓄力袭城":"巨兽正在破坏街区 · 原子吐息"):attack?attack.spec.label+" · "+(
@@ -289,7 +297,7 @@ export const boot=(async ()=>{
   const sim=createSimulation(field?.ground,audio.event,scene.harbor?.roof,scene.giantSteps,true);
   sim.selectTitanModel(scene.assetSources[1]==="custom-glb",scene.titanRig);
   const mode=new URLSearchParams(location.search).get("mode");
-  if(mode==="giant"||mode==="giant-full"||mode==="abyss"||mode==="ice"||mode==="frost")sim.restart(mode);
+  if(mode==="giant"||mode==="giant-full"||mode==="abyss"||mode==="ice"||mode==="frost"||mode==="uproot")sim.restart(mode);
   const cockpit=createCockpit(ui.instruments);
   const stats={frames:0,lastFrame:0};
   let last=0,dpr=0,width=0,height=0,raf=0,running=true;

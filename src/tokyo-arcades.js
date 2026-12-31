@@ -107,6 +107,7 @@ export function createTokyoArcades({box,batch,metal,lights,wetNeon}){
           vMapUv=vec2(u,v);`);
     };
     batch("Tokyo shopping arcades",plane,material,panels,false,"glow");
+    return {panels,map:material.map};
   }
   return {add,finish};
 }

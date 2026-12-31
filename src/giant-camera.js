@@ -216,6 +216,32 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
     const wide=smooth(ZEPERION_WIND-.80,ZEPERION_WIND+.04,beamAge);
     const basis=axes(lookYaw,0);
     const duel=duelView(scene,distance,near,basis);
+    // Frame the heave from the side. Pull back before lock-on, then
+    // follow the point of impact into the knockback.
+    const u=scene.uproot,lift=scene.lifting;
+    if(lift&&phase==="giant"&&u?.stage!=="burst"&&time-lift.start<3.22){
+      const age=time-lift.start;
+      const rise=smooth(1.26,1.91,age);
+      const hold=smooth(.04,.71,age)*(1-smooth(1.97,2.73,age));
+      const facing=axes(lift.grabYaw,0);
+      const focus=add(bossPosition,local([0,84+rise*73,48],facing));
+      const sideEye=add(bossPosition,local([-219-rise*19,69+rise*27,25],facing));
+      duel.focus=blend(duel.focus,focus,hold);
+      duel.eye=blend(duel.eye,sideEye,hold);
+      duel.lens=mix(duel.lens,Math.max(.56+.145*rise,Math.min(1.14,.75/scene.aspect)),hold);
+      // Maintain headroom for the roof while returning to the duel camera.
+      const release=rise*(1-smooth(2.71,3.21,age))*(1-hold);
+      duel.focus[1]+=release*39;
+      duel.lens+=release*.094;
+    }
+    if(u?.stage==="burst"&&phase==="giant"&&["giant","shield","intercept"].includes(u.result)){
+      const age=time-u.burstAt;
+      const impact=smooth(0,u.result==="giant"?.036:.085,age)*(1-smooth(.54,1.25,age));
+      const center=blend(add(position,[0,72,0]),u.impact,.36);
+      duel.focus=blend(duel.focus,center,impact);
+      duel.eye=blend(duel.eye,add(center,local([183,9,11],basis)),impact);
+      duel.lens=mix(duel.lens,Math.max(.53,Math.min(.96,.64/scene.aspect)),impact);
+    }
     const beamFocus=add(position,local([4,mix(74,83,wide),mix(4,clamp(distance*.30,28,95),wide)],basis));
     const bearing=mix(.96,1.64,wide);
     const radius=mix(225,clamp(210+distance*.27,260,385),wide);
@@ -234,7 +260,8 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
   function follow(previous,scene,dt,translation){
     const target=frame(scene);
     if(!previous)return target;
-    const speed=scene.presentation?11:scene.phase==="down"?4.3:scene.phase==="victory"?5.4:7.1;
+    const breaking=scene.uproot?.result==="giant"&&scene.time-scene.uproot.burstAt<.28;
+    const speed=breaking?17:scene.presentation?11:scene.phase==="down"?4.3:scene.phase==="victory"?5.4:7.1;
     const weight=1-Math.exp(-speed*dt);
     let forward=unit(blend(previous.forward,target.forward,weight));
     const closeUp=scene.closeUp??0;
@@ -258,7 +285,7 @@ export function createGiantCamera({ground,surfaceAt,obstructions}){
     if(closeUp)forward=unit(blend(forward,bone(eye,target.focus).forward,(1-Math.exp(-39*dt))*closeUp));
     const right=unit(cross(blend(previous.up,target.up,weight),forward));
     const view={eye,forward,right,closeUp,up:cross(forward,right),lens:mix(previous.lens,target.lens,weight)};
-    if(scene.bossMouth&&!scene.beam.active&&scene.time-scene.beam.finishedAt>=ZEPERION_RECOVERY){
+    if(!breaking&&scene.bossMouth&&!scene.beam.active&&scene.time-scene.beam.finishedAt>=ZEPERION_RECOVERY){
       const handover=scene.presentation?1-smooth(0,.48,scene.presentation.weight):1;
       const needed=headLens(scene.bossMouth,eye,view,Math.max(.55,scene.aspect),.90);
       view.lens=Math.max(view.lens,mix(.55,Math.min(needed,1.12),handover));

@@ -204,7 +204,7 @@ export function createTokyoFractureFx(root){
       const eye=camera.position;
       for(const state of damage.buildings.values()){
         const {building:b,hitAt}=state;
-        if(time-hitAt>1.15||hitAt<=lastHit[b.id]||!isCityBuilding(b))continue;
+        if(state.uprooted||time-hitAt>1.15||hitAt<=lastHit[b.id]||!isCityBuilding(b))continue;
         if(hitAt-lastHit[b.id]<.16&&state.status!=="collapsed")continue;
         lastHit[b.id]=hitAt;
         const d=Math.hypot(eye.x-b.x,eye.z+TOKYO.z+b.z,Math.max(0,eye.y-b.h));

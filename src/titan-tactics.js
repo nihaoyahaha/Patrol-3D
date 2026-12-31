@@ -8,13 +8,13 @@ export const shieldBreaker={
   range:540,radius:39,ceiling:90,damage:14,disable:3.8,hold:1.5,blockWindow:10
 };
 
-const recovery={breaker:.95,rend:1.05,eruption:1.26,tail:.97,rush:1.16,breath:1.03,dorsal:1.62};
-const cooldown={breaker:8,rend:6.4,eruption:10.6,tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown};
+const recovery={uproot:1.25,breaker:.95,rend:1.05,eruption:1.26,tail:.97,rush:1.16,breath:1.03,dorsal:1.62};
+const cooldown={uproot:17,breaker:8,rend:6.4,eruption:10.6,tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown};
 export const titanGuard={windup:.16,hold:.64,recovery:.44,cooldown:4.8,damageScale:.35,frontAngle:1.02,
   pressureWindow:4,requiredHits:2,braceScale:.5,range:158,attackAngle:.75,reactionWindow:.33};
 
 export function createTitanTactics(time){
-  return {guardSince:null,lastBlock:-Infinity,previousBlock:-Infinity,ready:{breaker:time,rend:time,eruption:time,tail:time,rush:time,breath:time,dorsal:time},last:null,
+  return {guardSince:null,lastBlock:-Infinity,previousBlock:-Infinity,ready:{uproot:time,breaker:time,rend:time,eruption:time,tail:time,rush:time,breath:time,dorsal:time},last:null,
     recoverUntil:time,stepAt:time+.85,stepUntil:time,stepSide:1,
     guardAt:-Infinity,guardHitAt:-Infinity,guardCounter:false,braceAt:-Infinity,meleePressure:0,lastMeleeHit:-Infinity};
 }

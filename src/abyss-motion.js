@@ -1,3 +1,4 @@
+import {gripArm,pullMotion} from "./uproot.js";
 import {add,blend,mix,mul,smooth,unit} from "./math.js";
 import {eruptionAttack,rendAttack} from "./abyss.js";
 
@@ -11,7 +12,7 @@ export function abyssMotion(t,time,phase,guard){
   // Counterbalance the tail and lead the tackle with one shoulder.
   const melee=t.attack?.ground&&["tail","rush"].includes(t.attack.spec.kind);
   const slam=t.attack?.spec.kind==="breaker"||t.attack?.spec.kind==="eruption";
-  if(form?.start==null&&!melee&&!slam&&t.attack?.spec.kind!=="rend")return null;
+  if(form?.start==null&&t.attack?.spec.kind!=="uproot"&&!melee&&!slam&&t.attack?.spec.kind!=="rend")return null;
   const age=form.start===null?Infinity:time-form.start,attack=t.attack;
   // Fold under the last hit, then push up from the same stance into the roar.
   const slump=form.revival?envelope(age,-1.07,-.42,-.04,.78):0;
@@ -34,6 +35,7 @@ export function abyssMotion(t,time,phase,guard){
   }
   if(!attack)return motion;
   const {kind,wind,strike}=attack.spec;
+  if(kind==="uproot")return pullMotion(motion,attack,time-attack.start);
   const power=envelope(phase,-wind,-.32,strike-.44,strike);
   if(melee){
     const sweep=kind==="tail";
@@ -97,6 +99,14 @@ export function abyssArm(motion,side,step,shoulder,chest,rest){
   pose([1,.19,-.14],[.47,.45,.62],[.6,.23,.71],roar);
   pose([.76,.08,.66],[-.08,.96,.37],[-.2,.61,.69],lift);
   pose([.3,-.7,.65],[-.34,-.81,.58],[-.13,-.88,.49],slam);
+  if(motion.pull){
+    const {reach,dip,strain,hoist,coil,whip}=motion.pull;
+    pose([.42,-.63,.84],[-.13,-.29,.98],[-.49,-.34,.86],reach);
+    pose([.58,-.74,.48],[-.36,.21,1],[-.54,.18,1],strain+.44*dip);
+    pose([.57,.59,.86],[-.16,.83,.79],[-.52,.46,.93],hoist);
+    pose([.63,.85,.66],[-.14,.85,.75],[-.48,.42,.9],coil);
+    pose([.41,.12,1],[-.04,.12,1],[-.26,-.22,1],whip);
+  }
   if(motion.twist!==undefined){
     const reach=motion.twist*side;
     if(motion.sweep){
@@ -120,5 +130,8 @@ export function abyssArm(motion,side,step,shoulder,chest,rest){
   const elbow=point(shoulder,upper,16);
   const hand=point(elbow,fore,13);
   const tip=point(hand,finger,16);
-  return [blend(rest[0],elbow,weight),blend(rest[1],hand,weight),blend(rest[2],tip,weight)];
+  const free=[blend(rest[0],elbow,weight),blend(rest[1],hand,weight),blend(rest[2],tip,weight)];
+  if(!motion.grip)return free;
+  const bound=gripArm(motion.grip,side<0?0:1,shoulder,27,16,10);
+  return free.map((p,i)=>blend(p,bound[i],motion.grip.weight));
 }

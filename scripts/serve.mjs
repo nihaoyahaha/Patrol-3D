@@ -37,7 +37,7 @@ const server=createServer(async (request,response)=>{
   }catch{if(!response.headersSent)response.writeHead(404);response.end();}
 });
 server.listen(port,host,()=>{
-  const url="http://"+host+":"+server.address().port+"/";
+  const url="http://"+host+":"+server.address().port+"/"+(process.argv.includes("--uproot")?"?mode=uproot":"");
   console.log("巡航者已启动  "+url);
   if(process.platform==="win32"&&process.argv.includes("--open")){
     const browser=spawn("explorer.exe",[url],{windowsHide:true,stdio:"ignore",detached:true});

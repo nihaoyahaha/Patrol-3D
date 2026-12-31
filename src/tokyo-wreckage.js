@@ -5,7 +5,7 @@ import {smooth} from "./math.js";
 
 // One chipped concrete profile serves both as a broken floor and, turned on
 // edge, as a shear wall. The underside and the exposed aggregate shade separately.
-function fracturedSlab(){
+export function fracturedSlab(){
   const rim=[[-.46,-.43],[-.25,-.51],[-.19,-.38],[-.09,-.46],[.19,-.34],[.36,-.5],
     [.49,-.23],[.41,.02],[.51,.35],[.24,.49],[-.22,.42],[-.48,.49],[-.51,-.13]];
   const positions=[],colors=[],uv=[],random=cityRandom(38);

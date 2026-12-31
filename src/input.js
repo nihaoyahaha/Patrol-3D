@@ -83,11 +83,11 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
   const fire=()=>{if(sim.groundCombat)sim.giantPunch();else sim.shoot();};
   ui.start.addEventListener("click",begin);
   for(const button of [ui["start-practice"],ui["giant-practice"]]){
-    button.addEventListener("click",()=>{sim.restart("giant");button.blur();});
+    button.addEventListener("click",()=>{sim.restart(sim.uprootPractice?"uproot":"giant");button.blur();});
   }
   ui["base-sortie"].addEventListener("click",()=>{sim.restart("base");ui["base-sortie"].blur();});
   bindTap(ui.view,sim.cycle);
-  ui.again.addEventListener("click",()=>{sim.restart(sim.giantPractice?"giant":"base");ui.again.blur();});
+  ui.again.addEventListener("click",()=>{sim.restart(sim.uprootPractice?"uproot":sim.giantPractice?"giant":"base");ui.again.blur();});
   ui["quick-replay"].addEventListener("click",()=>{sim.restart(sim.giantPractice?"base":"combat");ui["quick-replay"].blur();});
   bindTap(ui.fire,fire);
   bindTap(ui["light-request"],sim.requestLight);
@@ -160,6 +160,14 @@ export function bindControls(stage,ui,sim,blocked=()=>false){
         event.preventDefault();
         if(!repeat)input.keys.add(code);
       }
+      return;
+    }
+    if(code==="KeyR"&&!repeat&&sim.uprootPractice){
+      event.preventDefault();
+      sim.restart("uproot");
+      // The beam has a longer windup than the throw. Start charging at
+      // the opening frame for the optional interception rehearsal.
+      if(event.shiftKey)sim.giantFire();
       return;
     }
     if(code==="Enter"&&!repeat&&!sim.flying&&!event.target?.closest?.("button")){event.preventDefault();begin();}

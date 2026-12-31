@@ -1,4 +1,5 @@
 import {add,sub,mul,blend,mix,axes,local,clamp,angle,smooth,dot,cross,unit} from "./math.js";
+import {towerGrip} from "./uproot.js";
 import {abyssMotion,abyssArm} from "./abyss-motion.js";
 import {dorsalBow,dorsalCharge} from "./titan-dorsal.js";
 import {titanGuardPose} from "./titan-tactics.js";
@@ -158,6 +159,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const jawCenter=add(jaw,local([0,-4,10],jawAxes));
   bodyColliders.push(ellipsoid(add(pivot,local([0,6,2],head)),22),
     ellipsoid(add(pivot,local([0,8,24],head)),19),ellipsoid(jawCenter,13));
+  if(motion?.pull&&!t.nativeRig)motion.grip=towerGrip(a,phaseTime,appendages.map(g=>upper(g.shoulder)));
   const claws=[];
   for(let i=0;i<appendages.length;i++){
     const geometry=appendages[i],{side,id}=geometry,foot=t.feet[i],step=Math.sin(t.stride+i*Math.PI)*t.walk;

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {gripArm,towerGrip} from "./uproot.js";
 import {transformPart,vector} from "./models.js";
 import {clamp,mix,smooth} from "./math.js";
 import {dorsalCharge,dorsalFan} from "./titan-dorsal.js";
@@ -203,6 +204,23 @@ export function riggedKaijuController(scene,gltf){
     aimBone(limb.foot,rotation,weight);
   }
 
+  function grasp(limb,i,grip){
+    const {arm,fore,hand,claw,fingers}=limb,weight=grip.weight;
+    const root=wp(arm),joint=wp(fore),wrist=wp(hand);
+    const [elbow,palm,target]=gripArm(grip,i,point(root),
+      root.distanceTo(joint),joint.distanceTo(wrist),wrist.distanceTo(wp(claw))).map(p=>vector(p));
+    segment(arm,fore,elbow.sub(root),weight);
+    segment(fore,hand,palm.sub(wp(fore)),weight);
+    segment(hand,claw,target.sub(wp(hand)),weight);
+    // Close the three digit chains into the masonry, retaining their spread.
+    const inward=vector(grip.normals[i]).negate(),up=vector(grip.up);
+    for(let j=0;j<fingers.length;j++){
+      const tip=fingers[j],knuckle=tip.parent;
+      segment(knuckle.parent,knuckle,inward.clone().addScaledVector(up,(1-j)*.48),weight*.55);
+      segment(knuckle,tip,inward.clone().addScaledVector(up,-.65),weight*.72);
+    }
+  }
+
   function pose(titan,time,guide){
     const {attack}=titan;
     const release=attack?1:titan.releasing?1-smooth(0,titan.releasing.duration??.42,time-titan.releasing.at):0;
@@ -273,6 +291,11 @@ export function riggedKaijuController(scene,gltf){
       segment(limb.arm,limb.fore,vector(fore.p).sub(vector(arm.p)),armWeight);
       segment(limb.fore,limb.hand,vector(hand.p).sub(vector(fore.p)),armWeight);
       segment(limb.hand,limb.claw,vector(hand.b.forward),armWeight*.72);
+    }
+    if(guide.motion?.pull){
+      const grip=towerGrip(attack,age,limbs.map(limb=>point(wp(limb.arm))));
+      guide.motion.grip=grip;
+      if(grip)limbs.forEach((limb,i)=>grasp(limb,i,grip));
     }
     const tailWeight=Math.max(guide.motion?.slam??0,.78*walk,active?.spec.kind==="tail"?attackPose:0,
       active?.spec.kind==="rush"?.92*attackPose:active?.spec.kind==="dorsal"?.47*attackPose:0);

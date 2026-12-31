@@ -37,7 +37,7 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
   const rollProfile=stepProfiles?.forwardRoll,throwProfile=stepProfiles?.energyThrow;
   function reset(){
     Object.assign(hero,{phase:"flight",hp:GIANT_HP,p:[0,0,0],yaw:0,lookYaw:0,scale:0,
-      stride:0,pace:0,speed:0,vy:0,air:false,vel:[0,0,0],travel:[0,0,0],feet:null,leadFoot:0,gait:0,footContact:null,moveStep:null,
+      stride:0,pace:0,speed:0,vy:0,air:false,guardSlideUntil:-Infinity,vel:[0,0,0],travel:[0,0,0],feet:null,leadFoot:0,gait:0,footContact:null,moveStep:null,
       jumpAt:-Infinity,landing:-Infinity,knockedBack:false,forwardTapAt:-Infinity,forwardRoll:null,throwing:null,
       hit:-Infinity,reaction:null,fall:-1,defeatStage:0,guardUntil:0,guardBrokenUntil:0,guardAt:-Infinity,guardHit:-Infinity,push:[0,0,0],
       combo:0,punchHits:0,groundKickIndex:0,swing:null,nextPunch:0,nextChain:0,beam:null,beamStart:-Infinity,
@@ -318,7 +318,7 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
       want=mul(forward,distance/dt);
     }
     hero.vel=carriedVelocity??(holdGuard||plan||launch||forwardMove?want:blend(hero.vel,want,1-Math.exp(-dt*(swing?32:stepProfiles?19:11))));
-    hero.push=holdGuard||carriedVelocity?[0,0,0]:mul(hero.push,Math.exp(-dt*7.6));
+    hero.push=(holdGuard&&time>=hero.guardSlideUntil)||carriedVelocity?[0,0,0]:mul(hero.push,Math.exp(-dt*7.6));
     let p=add(before,mul(add(hero.vel,hero.push),dt));
     const offset=[p[0]-boss[0],0,p[2]-boss[2]],dist=Math.hypot(...offset);
     const low=before[1]<boss[1]+108;

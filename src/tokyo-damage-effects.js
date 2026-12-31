@@ -57,6 +57,11 @@ export function createTokyoDamageLook(streetHeat){
       const duel=!dorsal&&!victory&&!portrait&&hero.phase==="giant"&&titan.dead<0;
       if(duel||portrait)subjects.push([hero.p[0],hero.p[1]+15,hero.p[2]]);
       if(duel&&feet?.length&&!hero.air)subjects.push(...feet);
+      if(duel&&sim.uproot){
+        const u=sim.uproot;
+        if(u.stage!=="burst")subjects.push(u.p);
+        else if(time-u.burstAt<.85)subjects.push(u.impact);
+      }
       const head=duel&&sim.giantLaunchFocus;
       if(head){
         subjects.push(head);
@@ -72,6 +77,7 @@ export function createTokyoDamageLook(streetHeat){
         const hits=tokyoBuildingHits(from,p,1.5,sim.cityDamage.buildings,time);
         for(const hit of hits.slice(0,4)){
           const id=hit.building.id;
+          if(titan.attack?.building===hit.building&&titan.attack.spec.kind==="uproot")continue;
           if(blocked.size<14||blocked.has(id)){
             const coverage=duel||dorsal||victory||portrait?(hit.t<.10?.995:.977):(hit.t<.03?.82:.72);
             blocked.set(id,Math.max(blocked.get(id)??0,coverage));

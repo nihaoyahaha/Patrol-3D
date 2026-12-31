@@ -1127,7 +1127,15 @@ export function createTokyoCity(scene,runwayLight){
     }
   }
   owner=-1;
-  arcades.finish();
+  // Keep references to the original illuminated panels for lifted buildings.
+  const towerSigns=new Map();
+  function rememberSign(panel,map,tile=null){
+    if(panel.owner<0||panel.y<grade+11)return;
+    if(!towerSigns.has(panel.owner))towerSigns.set(panel.owner,[]);
+    towerSigns.get(panel.owner).push({panel,map,tile});
+  }
+  const arcade=arcades.finish();
+  for(const panel of arcade.panels)if(panel.style>=8)rememberSign(panel,arcade.map,panel.style-8);
   const windows=facadeMaterial(),sculpture=landmarkMesh(sculpted);
   damageLook.register(sculpture,"wall",root,sculpture.material);
   damageLook.materialDamage(sculpture.material,"wall");
@@ -1147,10 +1155,12 @@ export function createTokyoCity(scene,runwayLight){
     const material=new THREE.MeshBasicMaterial({map:signTexture(title,caption,screenColors[i],i),
       color:new THREE.Color().setScalar(i===2?1.83:1.30),side:THREE.DoubleSide});
     batch("Tokyo illuminated signs",planeShape,material,signs[i],false,"glow");
+    for(const panel of signs[i])rememberSign(panel,material.map);
   });
   const neonMaterials=neon.map((entries,i)=>{
     const material=new THREE.MeshBasicMaterial({map:neonTexture(i),side:THREE.DoubleSide});
     batch("Tokyo media facade "+(i+1),planeShape,material,entries,false,"glow");
+    for(const panel of entries)rememberSign(panel,material.map);
     return material;
   });
   const glowMaterial=new THREE.MeshBasicMaterial({map:roadGlow(),transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:.62});
@@ -1411,5 +1421,5 @@ export function createTokyoCity(scene,runwayLight){
     }
     illuminate(sim,camera,lookTime);
   }
-  return {root,update,buildingCount:TOKYO_BLOCKS.length,trafficCount:tokyoCars.length,streets,heatSources:fire.heatSources};
+  return {root,update,towerSigns,buildingCount:TOKYO_BLOCKS.length,trafficCount:tokyoCars.length,streets,heatSources:fire.heatSources};
 }

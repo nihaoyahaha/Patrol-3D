@@ -55,7 +55,7 @@ function impactBuffers(context){
 export function createDisasterAudio(context,output){
   const samples=impactBuffers(context);
   const voices=new Set(),loops=new Map(),next={};
-  let lastDamage,lastShock,lastWindowAt=-Infinity,generation=-1;
+  let lastDamage,lastShock,lastWindowAt=-Infinity,generation=-1,lastLift=null;
   function play(kind,volume,pan,gap){
     const now=context.currentTime;
     if(volume<.005||voices.size>=8||now<(next[kind]??0))return;
@@ -103,7 +103,13 @@ export function createDisasterAudio(context,output){
       stop();generation=sim.cityDamage.generation;
       lastDamage=lastShock=null;lastWindowAt=-Infinity;
     }
-    const {time,disaster}=sim;
+    const {time,disaster,uproot}=sim;
+    if(uproot&&uproot.stage!==lastLift){
+      const pan=streetPan(view,...(uproot.impact??uproot.p));
+      if(uproot.stage==="grip"||uproot.stage==="burst")play("glass",.47,pan,.12);
+      if(uproot.stage==="held"||uproot.stage==="burst")play("steel",.26,pan,.28);
+    }
+    lastLift=uproot?.stage;
     const [cx,cy,cz]=sim.waypoint;
     const range=Math.hypot(cx-x,cy-y,cz-z);
     const pulse=time%21;

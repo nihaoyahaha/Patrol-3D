@@ -1,4 +1,5 @@
-import {TOKYO,tokyoBuildingHits} from "./tokyo-layout.js";
+import {stumpHeight} from "./uproot.js";
+import {TOKYO,TOKYO_COLLAPSE_TIME,tokyoBuildingHits} from "./tokyo-layout.js";
 import {isCityBuilding,recordBreach} from "./tokyo-fracture.js";
 
 // A failed facade folds toward the breach. The staged avenue sequence supplies
@@ -94,6 +95,20 @@ export function createTokyoDamage(onCollapse=()=>{},disaster){
     }
     return {affected,collapsed};
   }
+  // Suppress the normal side-fall and chain reaction. The lifted shell now
+  // owns the upper floors. Only the fractured plinth remains in the city.
+  function uproot(building,time){
+    const previous=buildings.get(building.id);
+    if(previous?.status==="collapsed")return false;
+    const point=[building.x,TOKYO.grade+stumpHeight,building.z+TOKYO.z];
+    const state={building,status:"collapsed",uprooted:true,integrity:0,point,hitAt:time,
+      collapsedAt:time-TOKYO_COLLAPSE_TIME,scale:stumpHeight/building.h,
+      fireAt:time+.8,chainDepth:0,fallSide:0,fallX:0,fallZ:0};
+    disaster?.damage(state,previous);
+    buildings.set(building.id,state);
+    revision++;
+    return true;
+  }
   function scripted(building,time){
     if(buildings.get(building.id)?.status==="collapsed")return;
     const point=[building.x,TOKYO.grade+building.h*.62,TOKYO.z+building.z];
@@ -104,7 +119,7 @@ export function createTokyoDamage(onCollapse=()=>{},disaster){
     if(time>=0){events.push(state);if(events.length>48)events.shift();}
     revision++;
   }
-  return {buildings,events,strike,hitBuilding,igniteAtomic,scripted,settleFalls,disaster,
+  return {buildings,events,strike,hitBuilding,igniteAtomic,uproot,scripted,settleFalls,disaster,
     get revision(){return revision},get generation(){return generation},
     resetRound(){buildings.clear();events.length=pending.length=0;disaster?.reset();generation++;revision++;}
   };
