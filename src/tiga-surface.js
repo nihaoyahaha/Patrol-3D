@@ -77,6 +77,23 @@ if(p.y>.84&&p.z>.026&&abs(p.x)<.052){
 }
 `;
 
+const helmetSurface=/* glsl */`
+// Match the suit's silver plates while retaining the mask's sculpted shadows.
+vec3 base=diffuseColor.rgb;
+float value=dot(base,vec3(.2126,.7152,.0722));
+float neutral=1.-smoothstep(.055,.18,base.r-base.b);
+float faceWeight=1.-.40*smoothstep(1.034,1.086,lampRestPosition.y);
+float plating=neutral*faceWeight*smoothstep(.055,.145,value)*(1.-smoothstep(.62,.82,value));
+float silver=.10+.80*pow(value,.56);
+vec3 paleSilver=silver*mix(vec3(1.),base/max(value,.001),.46);
+diffuseColor.rgb=mix(base,paleSilver,plating);
+totalEmissiveRadiance+=diffuseColor.rgb*plating*(.12+.14*tigaLamps.x)*(1.-iceCoat);
+#ifdef USE_EMISSIVEMAP
+  vec3 lenses=texture2D(emissiveMap,vEmissiveMapUv).rgb;
+  totalEmissiveRadiance+=lenses*tigaLamps.y*(.20+1.30*tigaLamps.x);
+#endif
+`;
+
 const legacyLamps=/* glsl */`
 if(lampRestPosition.y>.80&&lampRestPosition.z>.035){
   vec3 p=lampRestPosition;
@@ -110,11 +127,12 @@ export function applyTigaSurface(materials,dj,lamps,frost){
     }
   }
   for(const material of materials){
+    const helmet=material.userData.patrolHelmet===true;
     material.emissive.setRGB(.58,.83,1);
     material.emissiveIntensity=0;
     // Soften normal-map seams on the reflective metal panels.
     if(dj)material.normalScale.multiplyScalar(.62);
-    material.customProgramCacheKey=()=>dj?"patrol-dj-surface-v2":"patrol-tiga-surface-lamps";
+    material.customProgramCacheKey=()=>helmet?"patrol-reference-helmet-silver":dj?"patrol-dj-surface-v2":"patrol-tiga-surface-lamps";
     material.onBeforeCompile=shader=>{
       shader.uniforms.tigaLamps=lamps;
       shader.uniforms.iceCoat=frost;
@@ -124,7 +142,7 @@ export function applyTigaSurface(materials,dj,lamps,frost){
       shader.fragmentShader="uniform vec4 tigaLamps; uniform float iceCoat; varying vec3 lampRestPosition;\n"+shader.fragmentShader.replace(
         "#include <emissivemap_fragment>",`#include <emissivemap_fragment>
           {
-            ${dj?djSurface:legacyLamps}
+            ${helmet?helmetSurface:dj?djSurface:legacyLamps}
           }
           if(iceCoat>0.){
             vec3 q=lampRestPosition*9.;

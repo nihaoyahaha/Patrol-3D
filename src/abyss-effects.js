@@ -162,7 +162,7 @@ function createShards(scene){
 }
 
 function createWave(scene){
-  const uniforms={opacity:{value:0},charge:{value:0},locked:{value:0},warning:{value:0},impact:{value:-1}};
+  const uniforms={opacity:{value:0},charge:{value:0},locked:{value:0},breaker:{value:0},warning:{value:0},impact:{value:-1}};
   const material=new THREE.ShaderMaterial({
     uniforms,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
     vertexShader:`
@@ -174,7 +174,7 @@ function createWave(scene){
       }`,
     fragmentShader:`
       varying vec2 localPoint;
-      uniform float opacity,charge,locked,warning,impact;
+      uniform float opacity,charge,locked,breaker,warning,impact;
       void main(){
         float radius=length(localPoint);
         float angle=atan(localPoint.y,localPoint.x);
@@ -202,6 +202,10 @@ function createWave(scene){
           glow+=vec3(.16,1.26,2.7)*blast*(exp(-19.*wave)+.3*exp(-4.*wave));
           glow+=vec3(.7,2.1,3.5)*exp(-impact*13.)*(1.-smoothstep(.42,1.35,radius));
         }
+        if(breaker>.5){
+          vec3 tint=mix(vec3(1.,.35,.035),vec3(1.,.033,.009),locked);
+          glow=tint*max(glow.r,max(glow.g,glow.b))+vec3(.68,.33,.17)*rim;
+        }
         gl_FragColor=vec4(glow,opacity);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -212,7 +216,7 @@ function createWave(scene){
   mesh.renderOrder=6;
   mesh.visible=false;
   scene.add(mesh);
-  return {hide(){mesh.visible=false;},show(origin,radius,opacity,charge=null,locked=false,impact=-1){
+  return {hide(){mesh.visible=false;},show(origin,radius,opacity,charge=null,locked=false,impact=-1,breaker=false){
     mesh.visible=true;
     mesh.position.set(origin[0],origin[1]+2,-origin[2]);
     mesh.scale.setScalar(radius);
@@ -221,6 +225,7 @@ function createWave(scene){
     uniforms.warning.value=charge===null?0:1;
     uniforms.locked.value=locked?1:0;
     uniforms.impact.value=impact;
+    uniforms.breaker.value=breaker?1:0;
   }};
 }
 
@@ -302,7 +307,8 @@ export function createAbyssEffects(scene){
   function update(sim,exterior){
     const {titan}=sim;
     streaks(sim);
-    const live=sim.titanVisible&&titan.dead<0&&titan.abyss?.start!=null;
+    const breaking=titan.attack?.spec.kind==="breaker";
+    const live=sim.titanVisible&&titan.dead<0&&(titan.abyss?.start!=null||breaking);
     const attack=live?titan.attack:null;
     const phase=attack?sim.phaseOf(attack):0;
     const slam=attack?.spec.kind==="eruption"&&attack.target?attack:null;
@@ -311,7 +317,11 @@ export function createAbyssEffects(scene){
     wave.hide();
     shards.begin();
     if(!live)return;
-    if(!titan.abyss.active&&sim.time>=titan.abyss.start){
+    if(breaking){
+      const charge=phase<0?smooth(-attack.spec.wind,0,phase):null;
+      const opacity=phase<0?.84+charge*.16:1-smooth(attack.spec.hazard,.55,phase);
+      wave.show(attack.target,attack.spec.radius,opacity,charge,attack.locked,phase,true);
+    }else if(!titan.abyss.active&&sim.time>=titan.abyss.start){
       const age=sim.time-titan.abyss.start;
       shards.rise(titan.base,age);
       const progress=age<1.6?age/1.6:age-1.6;

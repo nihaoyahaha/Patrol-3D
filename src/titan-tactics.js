@@ -3,15 +3,20 @@ import {angle,mix,smooth} from "./math.js";
 import {dorsalCooldown} from "./titan-dorsal.js";
 import {rushAttack,rushLock,rushMotion} from "./titan-melee.js";
 
-const recovery={rend:1.05,eruption:1.26,tail:.97,rush:1.16,breath:1.03,dorsal:1.62};
-const cooldown={rend:6.4,eruption:10.6,tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown};
-export const titanGuard={windup:.16,hold:.64,recovery:.44,cooldown:6.5,damageScale:.35,frontAngle:1.02,
-  pressureWindow:4,requiredHits:2,range:158};
+export const shieldBreaker={
+  kind:"breaker",label:"破盾震击",wind:1.65,lock:1.15,strike:.92,hazard:.16,
+  range:540,radius:39,ceiling:90,damage:14,disable:3.8,hold:1.5,blockWindow:10
+};
+
+const recovery={breaker:.95,rend:1.05,eruption:1.26,tail:.97,rush:1.16,breath:1.03,dorsal:1.62};
+const cooldown={breaker:8,rend:6.4,eruption:10.6,tail:4.95,rush:8.2,breath:7.30,dorsal:dorsalCooldown};
+export const titanGuard={windup:.16,hold:.64,recovery:.44,cooldown:4.8,damageScale:.35,frontAngle:1.02,
+  pressureWindow:4,requiredHits:2,braceScale:.5,range:158,attackAngle:.75,reactionWindow:.33};
 
 export function createTitanTactics(time){
-  return {ready:{rend:time,eruption:time,tail:time,rush:time,breath:time,dorsal:time},last:null,
+  return {guardSince:null,lastBlock:-Infinity,previousBlock:-Infinity,ready:{breaker:time,rend:time,eruption:time,tail:time,rush:time,breath:time,dorsal:time},last:null,
     recoverUntil:time,stepAt:time+.85,stepUntil:time,stepSide:1,
-    guardAt:-Infinity,guardHitAt:-Infinity,meleePressure:0,lastMeleeHit:-Infinity};
+    guardAt:-Infinity,guardHitAt:-Infinity,guardCounter:false,braceAt:-Infinity,meleePressure:0,lastMeleeHit:-Infinity};
 }
 
 export function titanGuardPhase(state,time){
@@ -28,22 +33,33 @@ export function titanGuardPose(titan,time){
   return smooth(0,windup,age)*(1-smooth(windup+hold,windup+hold+recovery,age));
 }
 
+export function underMeleePressure(state,time){
+  return time-state.lastMeleeHit<titanGuard.pressureWindow&&state.meleePressure>=titanGuard.requiredHits;
+}
+
 export function noticeTitanMelee(state,time){
   state.meleePressure=time-state.lastMeleeHit<titanGuard.pressureWindow?
     Math.min(titanGuard.requiredHits,state.meleePressure+1):1;
   state.lastMeleeHit=time;
 }
 
-export function tryTitanGuard(state,{time,dist,bearing,contactIn}){
-  const {cooldown,pressureWindow,requiredHits,range,frontAngle,windup,hold}=titanGuard;
-  if(time<state.recoverUntil||time-state.guardAt<cooldown||time-state.lastMeleeHit>=pressureWindow||
-    state.meleePressure<requiredHits||dist>range||Math.abs(bearing)>=frontAngle||
-    contactIn<windup+.025||contactIn>windup+hold*.62)return false;
+export function tryTitanGuard(state,{time,dist,bearing,attackBearing,contactIn,kick}){
+  const {cooldown,range,frontAngle,attackAngle,windup,hold,reactionWindow}=titanGuard;
+  const pressured=underMeleePressure(state,time);
+  if(time<state.recoverUntil||time-state.guardAt<cooldown||(!kick&&!pressured)||
+    dist>range||Math.abs(bearing)>=frontAngle||Math.abs(attackBearing)>=attackAngle||
+    contactIn<windup+.02||contactIn>reactionWindow)return false;
   state.guardAt=time;
-  state.meleePressure=0;
   state.stepUntil=time;
   state.stepAt=Math.max(state.stepAt,time+windup+hold+.48);
   return true;
+}
+
+export function shouldBreakGuard(state,time,dist,height,bearing){
+  const held=state.guardSince!==null&&time-state.guardSince>=shieldBreaker.hold;
+  const repeated=time-state.previousBlock<=shieldBreaker.blockWindow;
+  return (held||repeated)&&time>=state.ready.breaker&&time>=state.recoverUntil&&
+    dist<=shieldBreaker.range&&Math.abs(height)<shieldBreaker.ceiling&&Math.abs(bearing)<1.1;
 }
 
 export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearBreath,canDorsal,clearRush}){
@@ -72,6 +88,7 @@ export function chooseTitanAttack(state,{time,dist,height,bearing,lateral,clearB
 }
 
 export function beginTitanAttack(state,kind,time){
+  if(kind==="breaker")state.lastBlock=state.previousBlock=-Infinity;
   state.ready[kind]=time+cooldown[kind];
   state.last=kind;
   state.stepUntil=time;
@@ -87,12 +104,18 @@ export function finishTitanAttack(state,kind,time,hit){
 export function groundTitanMovement(titan,time,delta,dist,phase){
   const state=titan.tactics,face=Math.atan2(delta[0],delta[2]);
   const bearing=angle(face-titan.yaw);
-  if(titan.abyss?.active&&!titanGuardPhase(state,time)){
+  // Use the recovery after a blocked melee attack to step out of punching range.
+  const release=titan.releasing;
+  if(!titan.attack&&release?.attack.meleeBlocked&&time-release.at<release.duration&&time>=titan.stagger){
+    return {yaw:face,moveYaw:face+Math.PI,turn:1.9,speed:162*(1-smooth(162,218,dist))};
+  }
+  if(titan.attack?.spec.kind==="rend"||titan.abyss?.active&&!titanGuardPhase(state,time)){
     const plan=abyssMovement(titan,time,face,dist,phase);
     if(plan)return plan;
   }
   if(titan.attack){
     const attack=titan.attack,{kind}=attack.spec;
+    if(kind==="breaker")return {yaw:face,speed:0,turn:attack.locked?0:1.9};
     if(kind==="rush"){
       const steering=phase<-rushLock;
       const speed=attack.rushStopped?0:rushMotion(phase,attack.rushHitPhase).speed;

@@ -26,7 +26,7 @@ import {groundTailAttack,rushAttack,rushBrakeAt,rushCarryTime,rushContact,rushEn
 import {dorsalAimPose,dorsalAimRays,dorsalAttack,iceVolley,iceWave,dorsalBow,dorsalCameraLead,dorsalCharge,dorsalCombatCameraLead,dorsalCooldown,dorsalFan,
   dorsalFinPower,dorsalFrontDistance,dorsalOrigin,dorsalPlantTime,dorsalPursuit,dorsalShotProgress,dorsalTurnEnd} from "./titan-dorsal.js";
 import {beginTitanAttack,chooseTitanAttack,createTitanTactics,finishTitanAttack,groundTitanMovement,
-  noticeTitanMelee,titanGuard,titanGuardPhase,titanGuardPose,tryTitanGuard} from "./titan-tactics.js";
+  noticeTitanMelee,shieldBreaker,shouldBreakGuard,titanGuard,titanGuardPhase,titanGuardPose,tryTitanGuard,underMeleePressure} from "./titan-tactics.js";
 
 import {createGiantCamera} from "./giant-camera.js";
 
@@ -943,7 +943,7 @@ function plantedFoot(base,yaw,side,ahead=7){
 function resetTitanGait(){
   const t=titan;
   t.speed=0;t.velocity=[0,0,0];t.previousColliders=null;t.nextRoadShock=0;
-  t.terrainPitch=0;t.stepPhase=0;t.stepRate=0;t.swingFoot=0;t.wakeAt=0;t.turnRate=0;t.lastWound=-Infinity;t.releasing=null;
+  t.terrainPitch=0;t.runLean=0;t.stepPhase=0;t.stepRate=0;t.swingFoot=0;t.wakeAt=0;t.turnRate=0;t.lastWound=-Infinity;t.releasing=null;
   t.feet=[-1,1].map(side=>{
     const p=plantedFoot(t.base,t.yaw,side);
     return {p,yaw:t.yaw,pitch:0,start:p.slice(),startYaw:t.yaw,goal:p.slice(),goalYaw:t.yaw};
@@ -977,6 +977,26 @@ function putTitanWake(p,foot=false,yaw=titan.yaw){
   titanWake.push({p:[p[0],p[2]],yaw,t:time,foot});
   if(titanWake.length>WAKE_LIMIT)titanWake.shift();
 }
+// Keep each ankle on its own side during pivots and sudden reversals.
+// Leave the support foot planted until the next step would overextend the leg.
+function limitTitanStep(t,frame,lead){
+  // The scaled rig has hips about 22 units off center and a horizontal
+  // reach of about 39 units with its knees slightly bent.
+  for(let i=0;i<t.feet.length;i++){
+    const foot=t.feet[i],side=i===0?-1:1;
+    const offset=sub(foot.p,t.base);
+    const x=side*dot(offset,frame.right),z=dot(offset,frame.forward)-lead;
+    const width=clamp(x,18,49);
+    const reach=Math.sqrt(39*39-(width-22)**2);
+    const dx=side*(width-x),dz=clamp(z,-reach,reach)-z;
+    if(dx||dz){
+      const lift=foot.p[1]-ground(foot.p[0],foot.p[2]);
+      foot.p=add(foot.p,local([dx,0,dz],frame));
+      foot.p[1]=ground(foot.p[0],foot.p[2])+lift;
+    }
+    foot.yaw=t.yaw+clamp(angle(foot.yaw-t.yaw),-.58,.58);
+  }
+}
 function advanceTitanGait(dt,travel,speed){
   const t=titan;
   const pace=Math.max(speed,Math.abs(t.turnRate)*48);
@@ -990,20 +1010,25 @@ function advanceTitanGait(dt,travel,speed){
     t.swingFoot=spacing[0]>spacing[1]?0:1;
   }
   const foot=t.feet[t.swingFoot];
-  const support=t.feet[1-t.swingFoot].p;
-  const reach=Math.hypot(support[0]-t.base[0],support[2]-t.base[2]);
-  const pushOff=.72*smooth(38,63,reach)*smooth(95,225,speed);
+  const frame=axes(t.yaw,0),side=t.swingFoot===0?-1:1;
+  const lateral=Math.abs(dot(travel,frame.right))/dt;
+  const rush=t.attack?.spec.kind==="rush"&&!t.attack.rushStopped;
+  const approach=rush?rushMotion(phaseOf(t.attack)+.115,t.attack.rushHitPhase).speed:0;
+  // Shorten lateral steps and anticipate acceleration before the charge.
+  const strideRate=Math.max(speed/49,approach/49,lateral/31);
   const cadence=t.abyss.active ? .34*smooth(8,65,pace) : 0;
-  const rate=1.38+cadence+.98*smooth(9,132,pace)+1.03*smooth(130,270,pace)+pushOff;
-  t.stepRate=t.stepRate?mix(t.stepRate,rate,response(rate>t.stepRate?17:8,dt)):rate;
+  const rate=Math.max(1.38+cadence+.98*smooth(9,132,pace)+1.03*smooth(130,270,pace),Math.min(5.5,strideRate));
+  t.stepRate=t.stepRate?mix(t.stepRate,rate,response(rate>t.stepRate?27:9,dt)):rate;
   const phase=Math.min(1,t.stepPhase+dt*t.stepRate);
   if(starting){foot.start=foot.p.slice();foot.startYaw=foot.yaw;}
   if(phase<.81||starting){
     const remaining=(1-phase)/t.stepRate;
-    const horizon=remaining+.41/t.stepRate;
-    const nextBase=add(t.base,mul(travel,Math.min(horizon/dt,80/Math.max(.001,speed*dt))));
+    const horizon=remaining+.53/t.stepRate;
+    const nextBase=add(t.base,mul(travel,Math.min(horizon/dt,72/Math.max(.001,speed*dt))));
     const yaw=angle(t.yaw+t.turnRate*remaining*.72);
-    const goal=plantedFoot(nextBase,yaw,t.swingFoot===0?-1:1);
+    // The shoulders and hips lead the charge. Step under that shifted weight.
+    const lead=rush?12*smooth(0,220,approach):0;
+    const goal=plantedFoot(nextBase,yaw,side,7+lead);
     const weight=starting?1:response(11,dt);
     foot.goal=blend(foot.goal,goal,weight);
     foot.goalYaw=angle(foot.goalYaw+angle(yaw-foot.goalYaw)*weight);
@@ -1014,7 +1039,8 @@ function advanceTitanGait(dt,travel,speed){
   const rise=swing*mix(4,t.abyss.active?15:10.5,smooth(4,194,pace));
   foot.p[1]=ground(foot.p[0],foot.p[2])+4+rise;
   foot.yaw=angle(foot.startYaw+angle(foot.goalYaw-foot.startYaw)*glide);
-  foot.pitch=-Math.sin(TAU*phase)*swing*.21;
+  foot.pitch=-Math.sin(TAU*phase)*swing*.21*t.runLean;
+  limitTitanStep(t,frame,rush?15*smooth(0,220,speed):0);
   t.stride=(t.swingFoot+phase)*PI;
   if(phase===1){
     titanFootfall(foot.p,true);
@@ -1272,6 +1298,8 @@ function advanceTitan(dt,delta,dist,objective=null,marchSpeed=null,breakingCity=
     streetImpact(t.base,rushing?54:40,"rush");
   }
   t.walk=mix(t.walk,smooth(4,marchSpeed!==null?26:90,travelSpeed),response(8.1,dt));
+  const forwardSpeed=(travel[0]*fx+travel[2]*fz)/dt;
+  t.runLean=mix(t.runLean,Math.sign(forwardSpeed)*smooth(40,160,Math.abs(forwardSpeed)),response(6,dt));
   for(const foot of t.feet)foot.pitch=0;
   if(turning){
     plantTurningFeet(t,turning,turnPhase);
@@ -1358,10 +1386,12 @@ function guideMissile(m,from,dt,step){
 }
 
 const TITAN_HP=120, PRACTICE_TITAN_HP=360;
+const ABYSS_HP=90, PRACTICE_ABYSS_HP=500, ABYSS_AIR_THRESHOLD=.5;
 const breathAttack={kind:"breath",label:"原子吐息",wind:1.50,strike:TITAN_BREATH_DURATION,range:TITAN_BREATH_RANGE,ceiling:1780};
 const airTailAttack={kind:"tail",label:"巨尾横扫",wind:1.28,strike:.82,range:530,ceiling:180};
 const frostBreath={...breathAttack,label:"霜雷吐息",frost:true,period:.72};
-const groundAttacks={rend:rendAttack,eruption:eruptionAttack,tail:groundTailAttack,rush:rushAttack,breath:breathAttack,dorsal:dorsalAttack};
+const guardClaw={...rendAttack,wind:.64,range:128};
+const groundAttacks={breaker:shieldBreaker,rend:rendAttack,eruption:eruptionAttack,tail:groundTailAttack,rush:rushAttack,breath:breathAttack,dorsal:dorsalAttack};
 const titan={
   abyss:createAbyss(),base:[0,0,0],yaw:0,maxHp:TITAN_HP,hp:TITAN_HP,lag:TITAN_HP,flash:0,woundPoint:null,tactics:createTitanTactics(0),
   stride:0,walk:0,next:0,nextKickInterruptAt:-Infinity,attack:null,rig:null,started:0,dead:-1,detonation:null,hits:0
@@ -1721,6 +1751,7 @@ function tickTitanDetonation(motion,previousOrbs){
 }
 function beginAbyss(finisher=null){
   const t=titan,form=t.abyss;
+  const maxHp=giantPractice?PRACTICE_ABYSS_HP:ABYSS_HP;
   // A ground finisher first empties the red bar. Only the final defeat sets dead.
   if(groundCombat())form.timing=giantAwakening;
   form.start=time+(finisher?collapseDuration:0);
@@ -1731,13 +1762,17 @@ function beginAbyss(finisher=null){
   t.next=form.start+form.timing.duration+awakeningRecovery;
   t.stagger=0;
   if(finisher){
-    form.revival={at:time,maxHp:t.maxHp*.5};
+    form.revival={at:time,maxHp};
     t.impactAt=time;t.impactForce=.91;t.speed=0;
     t.knock=mul(unit([t.base[0]-giant.p[0],0,t.base[2]-giant.p[2]]),138);
     spawnBits(finisher,46,122,["#fffadd","#ffbd62","#ff7946"],.76);
     cityFlash(finisher,0xffac6a,59000,.23);
     giantCamera.impact(.86);
   }else{
+    // Carry the hit past the air awakening threshold into the new health pool.
+    const excessDamage=Math.max(0,t.maxHp*ABYSS_AIR_THRESHOLD-t.hp);
+    t.maxHp=maxHp;
+    t.hp=t.lag=maxHp-excessDamage;
     t.impactAt=-Infinity;
     soundEvent("rushDrive");
   }
@@ -1813,7 +1848,7 @@ function hurtTitan(amount,p,{missile=false,guarded=false}={}){
   if(titan.hp===0){
     if(normal&&groundCombat())beginAbyss(p);
     else startTitanDetonation();
-  }else if(normal&&giant.phase==="flight"&&previousHp>titan.maxHp*.5&&titan.hp<=titan.maxHp*.5){
+  }else if(normal&&giant.phase==="flight"&&previousHp>titan.maxHp*ABYSS_AIR_THRESHOLD&&titan.hp<=titan.maxHp*ABYSS_AIR_THRESHOLD){
     beginAbyss();
   }
 }
@@ -2011,7 +2046,7 @@ function crashTick(dt){
     failed=true;soundEvent("failure");
   }
 }
-const giantGuarding=()=>groundCombat()&&!dorsalLocksPlayer()&&groundForm.isGuarding(input);
+const giantGuarding=()=>groundCombat()&&!dorsalLocksPlayer()&&groundForm.isGuarding(input,time);
 const canStrikeOnFoot=()=>groundCombat()&&!dorsalLocksPlayer()&&!giant.reaction&&!giant.forwardRoll&&!giant.throwing&&!giantGuarding();
 function giantForwardTap(stamp){
   if(groundCombat()&&!dorsalLocksPlayer()&&!giantGuarding()&&groundForm.tapForward(time,stamp))soundEvent("giantForwardRoll");
@@ -2104,7 +2139,16 @@ function shatterIce(attack){
 }
 function giantHit(amount,source,contact=null,toss=false,impulse=null){
   if(dorsalLocksPlayer())return false;
-  if(giantGuarding()){
+  const attack=titan.attack;
+  if(giantGuarding()&&attack?.spec.kind!=="breaker"){
+    // Count a multi-hit move once, even if the shield catches both claws.
+    if(attack?.ground&&!attack.shieldContact){
+      attack.shieldContact=true;
+      const state=titan.tactics;
+      state.previousBlock=state.lastBlock;
+      state.lastBlock=time;
+    }
+    if(attack?.ground&&["rend","tail","rush"].includes(attack.spec.kind))attack.meleeBlocked=true;
     showGiantShield();
     if(time-giant.guardHit>.17){giant.guardHit=time;soundEvent("shield");giantCamera.impact(.29);}
     return true;
@@ -2115,6 +2159,7 @@ function giantHit(amount,source,contact=null,toss=false,impulse=null){
   const shatter=freeze?.ground&&titan.attack?.pursuit;
   const kind=toss&&!shatter&&giantSteps?.flyingBack?"flyingBack":contact?.head?(lateral<0?"headLeft":"headRight"):"body";
   if(!groundForm.hurt(amount,time,source,kind,impulse))return false;
+  if(attack?.meleeBlocked)attack.meleeBlocked=false;
   playerHit=time;
   if(shatter)shatterIce(titan.attack);
   else{
@@ -2184,6 +2229,7 @@ function giantMelee(){
   const frontal=Math.abs(angle(Math.atan2(offset[0],offset[2])-titan.yaw))<titanGuard.frontAngle;
   if(transforming(titan)||frontal&&titanGuardPhase(titan.tactics,time)==="active"){
     titan.tactics.guardHitAt=time;
+    titan.tactics.guardCounter=!transforming(titan);
     hurtTitan(contact.damage*titanGuard.damageScale,spot,{guarded:true});
     spawnBits(spot,19,74,["#f4fbff","#96d9ff","#ffd982"],.56);
     giantCamera.impact(.38);
@@ -2191,9 +2237,16 @@ function giantMelee(){
     soundEvent("titanBlock");
     return;
   }
-  if(frontal)noticeTitanMelee(titan.tactics,time);
+  const state=titan.tactics;
+  // A missed attack still leaves a full-damage opening, even under pressure.
+  const release=titan.releasing;
+  const exposed=release&&!release.attack.hit&&time-release.at<release.duration;
+  const braced=frontal&&!swing.kick&&!exposed&&underMeleePressure(state,time);
+  if(frontal)noticeTitanMelee(state,time);
+  if(braced)state.braceAt=time;
   const final=swing.contactIndex===move.contacts.length;
-  knockTitan(contact.damage,spot,swing.kick?235:94,move.interruptCooldown??0);
+  const damage=braced?contact.damage*titanGuard.braceScale:contact.damage;
+  knockTitan(damage,spot,swing.kick?235:braced?35:94,move.interruptCooldown??0);
   if(swing.kick)strikeCity(spot,spot,67,35);
   giantCamera.impact(swing.kick?1.08:final?.63:.34);hitPause=final?giantCombat.hitStop.final:giantCombat.hitStop.intermediate;
   soundEvent(swing.kick?"giantFlyingKickHit":swing.groundKick?"giantGroundKickHit":"meleeHit");
@@ -2205,6 +2258,7 @@ function knockTitan(damage,spot,requestedForce,interruptCooldown=0){
   const force=interruptCooldown&&!heavyKick?Math.min(requestedForce,94):requestedForce;
   hurtTitan(damage,spot);
   if(transforming(t))return;
+  t.tactics.guardCounter=false;
   t.flash=time+.12;t.woundPoint=spot.slice();
   t.stagger=time+.28+force*.002;t.impactAt=time;t.impactForce=clamp(force/230,.25,1.3);
   t.knock=mul(unit([t.base[0]-giant.p[0],0,t.base[2]-giant.p[2]]),force);
@@ -2311,6 +2365,10 @@ function startTitanAttack(spec,side,onFoot){
     add(flight.p,mul(jetAxes().forward,flight.speed*spec.wind*.88));
   t.attack={spec,start:time,dir:unit(sub(goal,t.rig.mouth)),side,contact:null,hit:false,ground:onFoot};
   if(spec.kind==="rend")t.attack.slashes=0;
+  if(spec.kind==="breaker"){
+    t.attack.aimFrom=giant.p.slice();
+    soundEvent("rushBrace");
+  }
   if(spec.kind==="eruption"){
     if(!onFoot)t.abyss.airReady=time+20;
     soundEvent("rushDrive");
@@ -2350,9 +2408,30 @@ function frostPursuit(dist,height){
   }
   return time>=ready.eruption&&dist<eruptionAttack.range?eruptionAttack:null;
 }
+function counterAfterGuard(dist,height){
+  const t=titan,state=t.tactics;
+  state.guardCounter=false;
+  const offset=sub(giant.p,t.base);
+  const bearing=angle(Math.atan2(offset[0],offset[2])-t.yaw);
+  const retreat=(offset[0]*giant.vel[0]+offset[2]*giant.vel[2])/Math.max(1,dist);
+  // Recheck reach as the arms come down. A retreat must not queue a later attack.
+  if(time<t.stagger||time<state.recoverUntil||time<state.ready.rend||Math.abs(height)>=guardClaw.ceiling||
+    Math.abs(bearing)>=.80||dist+Math.max(0,retreat)*guardClaw.wind>=guardClaw.range){
+    t.next=Math.max(t.next,time+.75);
+    return;
+  }
+  startTitanAttack(guardClaw,Math.sign(bearing)||state.stepSide,true);
+}
 function aimAttack(dt,dist,height){
   const t=titan,onFoot=giant.phase==="giant";
   if(transforming(t))return;
+  if(onFoot&&giantGuarding())t.tactics.guardSince??=time;
+  else t.tactics.guardSince=null;
+  if(onFoot&&!t.attack&&t.tactics.guardCounter){
+    if(titanGuardPhase(t.tactics,time))return;
+    counterAfterGuard(dist,height);
+    return;
+  }
   // Let the practice attacks wait for the same camera return as a normal duel.
   if(onFoot&&t.abyss.previewAttack&&time>=t.next&&!t.attack){
     startTitanAttack(t.abyss.previewAttack,1,true);
@@ -2367,10 +2446,16 @@ function aimAttack(dt,dist,height){
   if(onFoot&&!t.attack){
     if(titanGuardPhase(t.tactics,time))return;
     const swing=giant.swing,next=swing?strikeOf(swing).contacts[swing.contactIndex]:null;
-    if(next&&time>=t.impactAt+.24){
+    if(next&&time>=t.impactAt+.20){
       const offset=sub(giant.p,t.base);
-      const bearing=angle(Math.atan2(offset[0],offset[2])-t.yaw);
-      if(tryTitanGuard(t.tactics,{time,dist,bearing,contactIn:swing.at+next.at-time})){
+      const fromTitan=Math.atan2(offset[0],offset[2]);
+      const bearing=angle(fromTitan-t.yaw);
+      const attackBearing=angle(fromTitan+PI-giant.yaw);
+      const contactIn=swing.at+next.at-time;
+      // Read the committed attack as it closes in, without guarding distant whiffs.
+      const closingSpeed=-(giant.vel[0]*offset[0]+giant.vel[2]*offset[2])/Math.max(1,dist);
+      const contactDist=dist-Math.max(0,closingSpeed)*Math.max(0,contactIn);
+      if(tryTitanGuard(t.tactics,{time,dist:contactDist,bearing,attackBearing,contactIn,kick:swing.kick||swing.groundKick})){
         soundEvent("titanBrace");
         return;
       }
@@ -2380,7 +2465,9 @@ function aimAttack(dt,dist,height){
     const offset=sub(giant.p,t.base);
     const basis=axes(t.yaw,0);
     const bearing=angle(Math.atan2(offset[0],offset[2])-t.yaw);
-    const choice=abyssAttack(t,time,dist,height,bearing)??chooseTitanAttack(t.tactics,{
+    const choice=shouldBreakGuard(t.tactics,time,dist,height,bearing)?
+      {kind:"breaker",side:Math.sign(bearing)||t.tactics.stepSide}:
+      abyssAttack(t,time,dist,height,bearing)??chooseTitanAttack(t.tactics,{
       time,dist,height,bearing,
       lateral:dot(offset,basis.right),
       canDorsal:time>=t.dorsalReady,
@@ -2413,6 +2500,16 @@ function aimAttack(dt,dist,height){
   const a=t.attack;
   if(!a)return;
   const phase=phaseOf(a);
+  if(a.spec.kind==="breaker"&&!a.locked){
+    // Average the first half-second of footwork, then commit to one spot.
+    const elapsed=time-a.start;
+    const [dx,,dz]=sub(giant.p,a.aimFrom);
+    const lead=Math.min(a.spec.lock/Math.max(.25,elapsed),70/Math.max(1,Math.hypot(dx,dz)));
+    const x=giant.p[0]+dx*lead,z=giant.p[2]+dz*lead;
+    a.target=[x,giantFloor(giantGround(x,z)),z];
+    a.locked=phase>=-a.spec.lock;
+    if(a.locked)soundEvent("titanLock");
+  }
   if(a.spec.kind==="eruption"&&!a.locked){
     trackEruption(a,phase,onFoot?giant.p:flight.p,onFoot?giant.vel:mul(jetAxes().forward,flight.speed),ground);
     if(a.locked)soundEvent("energyThrow");
@@ -2463,6 +2560,28 @@ function aimAttack(dt,dist,height){
     const aim=airBreathAngles(axes(Math.atan2(x,z)+offset,Math.asin(clamp(y,-1,1))).forward,t.yaw);
     a.dir=axes(aim.yaw,aim.pitch).forward;
   }
+}
+function breakerStrike(a,phase){
+  const {spec,target}=a;
+  if(phase<0||phase>spec.hazard||a.hit)return;
+  if(!a.fired){
+    a.fired=true;
+    soundEvent("rushImpact");
+    pavementImpact(target,spec.radius,.95,titan.yaw);
+    streetImpact(target,spec.radius,"landing");
+    cityFlash(target,0xff6928,90000,.22);
+    spawnBits(target,36,126,["#fff0ba","#ff7436","#ff4031"],.48);
+    giantCamera.impact(.56);
+  }
+  const [x,y,z]=sub(giant.p,target);
+  if(Math.hypot(x,z)>spec.radius||y>spec.ceiling||y< -20)return;
+  if(!giantHit(spec.damage,titan.base))return;
+  a.hit=true;
+  giant.guardUntil=time;
+  giant.guardBrokenUntil=time+spec.disable;
+  const shield=add(giant.p,local([0,67,42],axes(giant.yaw,0)));
+  spawnBits(shield,46,148,["#a4faff","#f6ffff","#ffb048"],.55);
+  hitPause=.07;
 }
 function eruptionStrike(a,phase){
   if(phase<0||phase>eruptionAttack.hazard||a.hit)return;
@@ -2515,6 +2634,7 @@ function attackTick(dt){
   if(!a)return;
   if(a.spec.kind==="dorsal"){dorsalVolleyTick(a,phase);return;}
   if(a.spec.kind==="rush"){rushStrike(a,phase);return;}
+  if(a.spec.kind==="breaker"){breakerStrike(a,phase);return;}
   if(a.spec.kind==="eruption"){eruptionStrike(a,phase);return;}
   if(a.spec.kind==="rend"){rendStrike(a,phase);return;}
   const previousTail=a.tailPoints;
@@ -3545,7 +3665,7 @@ function sweepPoint(a,k){
      titan.hp=titan.lag=0;
      beginAbyss(titan.rig.focus);
    }else if(secondForm){
-     titan.hp=titan.lag=titan.maxHp*.5;
+     titan.hp=titan.lag=titan.maxHp*ABYSS_AIR_THRESHOLD;
      beginAbyss();
      titan.abyss.previewAttack=from==="ice"?dorsalAttack:from==="frost"?breathAttack:null;
    }

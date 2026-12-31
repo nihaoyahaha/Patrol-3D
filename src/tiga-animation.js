@@ -97,11 +97,13 @@ export function createTigaAnimation({scene,animations},steps,dj=false){
   let mesh=null;
   model.traverse(node=>{
     if(node.isSkinnedMesh){
-      mesh=node;
+      const parts=Array.isArray(node.material)?node.material:[node.material];
+      // The pose and foot-contact samplers need the suit geometry.
+      if(parts.some(({userData})=>!userData.patrolHelmet&&!userData.patrolHood))mesh=node;
       node.name=dj?"光之巨人 · DJ":"光之巨人 · Mixamo";
       node.frustumCulled=false;
       node.castShadow=node.receiveShadow=true;
-      for(const material of Array.isArray(node.material)?node.material:[node.material]){
+      for(const material of parts){
         materials.add(material);
       }
     }

@@ -214,10 +214,11 @@ function refresh(sim){
   ui.warning.classList.toggle("firing",volleyLocked||Boolean(attack&&!attack.raid&&phase>=0));
   const cue=attack?titanCue(attack.spec.kind,phase,attack.ground):null;
   const recovering=sim.groundCombat&&sim.time<sim.titan.tactics.recoverUntil&&sim.titan.releasing?.attack.ground;
-  const defense=sim.groundCombat?(screenTouch?"向下拖动防御":"按住 ← 防御"):"立即规避";
+  const broken=sim.groundCombat&&sim.time<sim.giant.guardBrokenUntil;
+  const defense=broken?"移动躲避":sim.groundCombat?(screenTouch?"向下拖动防御":"按住 ← 防御"):"立即规避";
   let dorsalWarning="";
   if(attack?.spec.kind==="dorsal"){
-    const avoid=attack.ground?"变向或防御":"变向并改变高度";
+    const avoid=attack.ground?(broken?"变向躲避":"变向或防御"):"变向并改变高度";
     if(attack.spec.ice){
       const cue=phase<0?"背鳍蓄电":phase<attack.spec.duration?"预判连射，"+avoid:"留意余弹";
       dorsalWarning=attack.spec.label+" · "+cue;
@@ -230,18 +231,22 @@ function refresh(sim){
   const aimedAtAircraft=air&&attack?.spec.kind==="breath"&&!attack.raid;
   const flightBreathWarning=aimedAtAircraft?(phase<0?"原子吐息 · 瞄准战机":"原子吐息 · 立即规避"):"";
   const giantBreathWarning=sim.groundCombat&&attack?.ground&&attack.spec.kind==="breath"&&phase>=-BREATH_LOCK?
-    "原子吐息 · 锁定巨人，格挡或寻找掩体":"";
+    (broken?"原子吐息 · 寻找掩体":"原子吐息 · 锁定巨人，格挡或寻找掩体"):"";
   let abyssWarning="";
   if(titanTransforming(sim.titan))abyssWarning=sim.time<sim.titan.abyss.start?"第一形态击破":"渊晶觉醒 · 晶甲免伤";
   if(attack?.spec.frost){
-    const avoid=attack.ground?"举盾或寻找掩体":"急转并改变高度";
+    const avoid=attack.ground?(broken?"寻找掩体":"举盾或寻找掩体"):"急转并改变高度";
     const cue=attack.hit?"已命中":phase<-BREATH_LOCK?"寒气汇聚":avoid;
     abyssWarning=attack.spec.label+" · "+cue;
   }
   if(attack?.spec.kind==="eruption"){
-    const avoid=attack.ground?"离开光圈或防御":"立即急转规避";
+    const avoid=attack.ground?(broken?"离开光圈":"离开光圈或防御"):"立即急转规避";
     if(phase<=attack.spec.hazard)abyssWarning=attack.locked?"晶潮重砸 · "+avoid:"晶潮追踪 · 准备变向";
     else abyssWarning="晶潮消退";
+  }
+  if(attack?.spec.kind==="breaker"){
+    abyssWarning=phase<0?attack.spec.label+(attack.locked?" · 立刻离开红圈":" · 无法格挡"):
+      attack.hit?"屏障破碎":phase<=attack.spec.hazard?"破盾震击 · 离开红圈":"震击落空 · 反击时机";
   }
   if(attack?.spec.kind==="rend"){
     abyssWarning=phase<0?"交叉爪击 · "+defense:phase<attack.spec.second?"交叉爪击 · 注意第二爪":"交叉爪击 · 收招";
@@ -258,7 +263,8 @@ function refresh(sim){
   const titanGuard=sim.groundCombat?titanGuardPhase(sim.titan.tactics,sim.time):null;
   const guardNotice=titanGuard==="windup"?"巨兽抬臂 · 准备防御":titanGuard==="active"?
     (sim.time-sim.titan.tactics.guardHitAt<.28?"巨兽格挡 · 伤害降低":"巨兽防御 · 可从侧面进攻"):
-    titanGuard==="recovery"?"巨兽放下防御 · 反击时机":"";
+    titanGuard==="recovery"?(sim.titan.tactics.guardCounter?"小心爪击 · 拉开距离":"巨兽放下防御 · 反击时机"):"";
+  const braceNotice=sim.groundCombat&&sim.time-sim.titan.tactics.braceAt<.55?"正面减伤 · 绕到侧面":"";
   const airStatus=air&&sim.armed?(sim.airProvoked?"巨兽已被激怒":
     sim.tokyoActive?"巨兽正在破坏街区 · 命中后会反击":"巨兽尚未锁定战机"):"";
   const pursuit=attack?.pursuit?attack.spec:sim.titan.releasing?.pursuit;
@@ -266,12 +272,13 @@ function refresh(sim){
     (pursuit?" · 破冰追击 · "+pursuit.label:""):"";
   ui.warning.classList.toggle("frozen",Boolean(iceNotice));
   const notice=volleyLocked?dorsalWarning:!alive?"目标已消灭":sim.giant.clash?"光线对波 · 连按 Z 压制 "+Math.round(sim.giant.pressure*100)+"%":
-    iceNotice||blockNotice||attackWarning||guardNotice||(sim.giantHoldingGuard?"原地防御":sim.giantGuarding?"后退防御":airStatus);
-  hide("warning",(ui.boss.hidden&&!volleyLocked)||!notice);
+    iceNotice||blockNotice||attackWarning||guardNotice||braceNotice||(sim.giantHoldingGuard?"原地防御":sim.giantGuarding?"后退防御":airStatus);
+  hide("warning",(ui.boss.hidden&&!volleyLocked)||(!notice&&!broken));
   const charging=Boolean(!ui.warning.hidden&&attack&&!attack.raid&&phase<0&&notice===attackWarning);
   ui.warning.classList.toggle("charging",charging);
   if(charging)styleValue(ui.warning,"--windup",clamp(1+phase/attack.spec.wind,0,1).toFixed(3));
-  write("warning",notice);
+  const lockout=broken&&!volleyLocked?"破防 "+Math.max(.1,sim.giant.guardBrokenUntil-sim.time).toFixed(1)+" 秒":"";
+  write("warning",lockout?(notice?notice+" · ":"")+lockout:notice);
   return {touch:screenTouch};
 }
 

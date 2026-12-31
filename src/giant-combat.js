@@ -18,7 +18,7 @@ export const hitReactions={
 
 export const FLY_KICK={
   id:"flyingKick",windupEnd:.53,landingAt:.98,recoveryEnd:1.20,reach:97,interruptCooldown:3.5,
-  contacts:[{at:.77,damage:32,height:56}]
+  contacts:[{at:.77,damage:20,height:56}]
 };
 
 // Toe arcs were sampled from the source clips and are used as logic hit volumes.
@@ -32,8 +32,8 @@ export const GROUND_KICKS=[
 ];
 
 export const STRIKES=[
-  {id:"cross",windupEnd:.15,recoveryEnd:.56,reach:97,contacts:[{at:.26,damage:16,height:88}]},
-  {id:"hook",windupEnd:.15,recoveryEnd:.60,reach:103,contacts:[{at:.28,damage:20,height:88}]}
+  {id:"cross",windupEnd:.15,recoveryEnd:.56,reach:97,contacts:[{at:.26,damage:12,height:88}]},
+  {id:"hook",windupEnd:.15,recoveryEnd:.60,reach:103,contacts:[{at:.28,damage:15,height:88}]}
 ];
 
 export const strikeOf=swing=>swing.kick?FLY_KICK:swing.groundKick?GROUND_KICKS[swing.variant]:STRIKES[swing.index];

@@ -114,8 +114,7 @@ export function poseImportedTitan(t,time,ground,footAxes,phase){
   const rush=a?.spec.kind==="rush"?rushMotion(phase,a.rushHitPhase,a.rushStopped):null;
   const chargeLean=rush?(.11*rush.load+.19*rush.drive-.075*rush.brake)*strength:0;
   const guard=titanGuardPose(t,time);
-  const travelSpeed=Math.hypot(t.velocity[0],t.velocity[2]);
-  const runningLean=a?0:.057*smooth(72,165,travelSpeed);
+  const runningLean=.024*t.runLean*(1-(rush?strength:0));
   const dorsalPitch=strength*(a?.dorsalPitch??0);
   const motion=abyssMotion(t,time,phase,guard);
   const bodyPitch=(motion?.pitch??0)+t.terrainPitch+.22*reaction+.14*rear-.23*bow-.08*guard-chargeLean-runningLean+dorsalPitch;

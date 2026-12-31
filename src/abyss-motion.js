@@ -10,7 +10,8 @@ export function abyssMotion(t,time,phase,guard){
   if(t.dead>=0)return null;
   // Counterbalance the tail and lead the tackle with one shoulder.
   const melee=t.attack?.ground&&["tail","rush"].includes(t.attack.spec.kind);
-  if(form?.start==null&&!melee)return null;
+  const slam=t.attack?.spec.kind==="breaker"||t.attack?.spec.kind==="eruption";
+  if(form?.start==null&&!melee&&!slam&&t.attack?.spec.kind!=="rend")return null;
   const age=form.start===null?Infinity:time-form.start,attack=t.attack;
   // Fold under the last hit, then push up from the same stance into the roar.
   const slump=form.revival?envelope(age,-1.07,-.42,-.04,.78):0;
@@ -19,7 +20,7 @@ export function abyssMotion(t,time,phase,guard){
   const idle=form.level*(1-guard);
   const motion={
     brace,roar,lift:0,slam:0,cut:null,weight:Math.max(brace,roar,idle*.68),
-    pitch:-.255*brace+.19*roar-idle*(.065+t.walk*.085),
+    pitch:-.255*brace+.19*roar-idle*(.065+.028*t.runLean),
     drop:17*brace+idle*(3+3*t.walk),yaw:.13*brace-.07*roar,roll:.045*brace,
     gaze:.78*roar-.32*brace,open:roar
   };
@@ -46,7 +47,7 @@ export function abyssMotion(t,time,phase,guard){
     motion.yaw=(sweep?.22:.14)*motion.twist;
     motion.pitch-=.08*coil;
     motion.open=drive*.66;
-  }else if(kind==="eruption"){
+  }else if(slam){
     // Compress the crouch and arm lift with the windup, keeping the slam at contact.
     const prep=wind/eruptionAttack.wind;
     const crouch=envelope(phase,-wind,-1.43*prep,-1.32*prep,-.88*prep);
@@ -68,7 +69,10 @@ export function abyssMotion(t,time,phase,guard){
     motion.weight=Math.max(motion.weight,power);
     motion.yaw=attack.side*power*(.42-.88*first+.83*second);
     motion.roll=.32*motion.yaw;
-    motion.pitch-=.12*power-.09*follow;
+    // Lean into the cut even without the awakened form’s crouching stance.
+    const lean=power*(1-form.level);
+    motion.pitch-=.12*power-.09*follow+.075*lean;
+    motion.drop+=3*lean;
     motion.drop+=power*(5+5*first-7*second);
     motion.gaze=power*(-.18*first+.32*second);
     motion.open=.44*power;

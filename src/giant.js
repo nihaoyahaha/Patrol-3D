@@ -39,7 +39,7 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
     Object.assign(hero,{phase:"flight",hp:GIANT_HP,p:[0,0,0],yaw:0,lookYaw:0,scale:0,
       stride:0,pace:0,speed:0,vy:0,air:false,vel:[0,0,0],travel:[0,0,0],feet:null,leadFoot:0,gait:0,footContact:null,moveStep:null,
       jumpAt:-Infinity,landing:-Infinity,knockedBack:false,forwardTapAt:-Infinity,forwardRoll:null,throwing:null,
-      hit:-Infinity,reaction:null,fall:-1,defeatStage:0,guardUntil:0,guardAt:-Infinity,guardHit:-Infinity,push:[0,0,0],
+      hit:-Infinity,reaction:null,fall:-1,defeatStage:0,guardUntil:0,guardBrokenUntil:0,guardAt:-Infinity,guardHit:-Infinity,push:[0,0,0],
       combo:0,punchHits:0,groundKickIndex:0,swing:null,nextPunch:0,nextChain:0,beam:null,beamStart:-Infinity,
       beamReady:0,beamSparks:0,beamImpact:null,beamFinale:null,beamFinishAt:-Infinity,
       beamEnded:true,beamReleased:false,clash:null,pressure:0,clashTap:-Infinity,
@@ -163,7 +163,8 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
     hero.footContact=add(hero.p,local([mark[1]*tigaConfig.scale,0,mark[2]*tigaConfig.scale],axes(hero.yaw,0)));
     return "step";
   }
-  function isGuarding(input){
+  function isGuarding(input,time){
+    if(time<hero.guardBrokenUntil)return false;
     const touchBack=input.pointer!==null&&input.y>.28&&input.y>=Math.abs(input.x);
     return hero.phase==="giant"&&!hero.air&&!hero.swing&&!hero.throwing&&!hero.reaction&&!hero.forwardRoll&&hero.beamEnded&&
       (input.keys.has(moveKeys.back)||touchBack);
@@ -282,7 +283,7 @@ export function createGiant(ground,roof=()=>-Infinity,stepProfiles=null,onKnockb
     const turn=angle(facing-hero.lookYaw);
     hero.lookYaw=angle(hero.lookYaw+clamp(turn,-1.85*dt,1.85*dt));
     const shooting=!hero.beamEnded;
-    const guarding=isGuarding(input),holdGuard=guarding&&giantHoldGuard(input);
+    const guarding=isGuarding(input,time),holdGuard=guarding&&giantHoldGuard(input);
     if(time<hero.guardUntil&&!guarding)hero.guardUntil=Math.min(hero.guardUntil,time+.12);
     const depth=Math.max(0,-stand(before[0],before[2]));
     const inputMove=hero.reaction||carriedVelocity?[0,0,0]:direction(input);

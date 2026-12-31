@@ -4,6 +4,7 @@ import {clamp,mix,smooth} from "./math.js";
 import {dorsalCharge,dorsalFan} from "./titan-dorsal.js";
 import {titanGuardPose} from "./titan-tactics.js";
 import {addActorRim} from "./tokyo-night-look.js";
+import {transforming} from "./abyss.js";
 import {airBreathAngles,footAnchor} from "./kaiju-profile.js";
 import {createAbyssArmor} from "./abyss-armor.js";
 
@@ -182,14 +183,13 @@ export function riggedKaijuController(scene,gltf){
   function plant(limb,goal,basis,weight){
     const root=wp(limb.thigh),knee=wp(limb.shin);
     const direction=goal.sub(root),a=limb.thighLength,b=limb.shinLength;
-    const distance=clamp(direction.length(),Math.abs(a-b)+.1,a+b-.1);
+    const distance=clamp(direction.length(),Math.abs(a-b)+.1,a+b-1);
     direction.normalize();
-    const facing=knee.clone().sub(root);
+    // A fixed forward/outward pole stays on the same side of the leg when
+    // the ankle travels past the neutral knee during a backward step.
+    const facing=vector(basis.forward).addScaledVector(vector(basis.right),limb.id==="L"?-.43:.43);
+    facing.y=0;
     facing.addScaledVector(direction,-facing.dot(direction));
-    if(facing.lengthSq()<.01){
-      facing.copy(vector(basis.forward));
-      facing.addScaledVector(direction,-facing.dot(direction));
-    }
     const along=(a*a+distance*distance-b*b)/(2*distance);
     const bend=facing.normalize().multiplyScalar(Math.sqrt(Math.max(0,a*a-along*along)));
     const thigh=bend.addScaledVector(direction,along);
@@ -205,15 +205,15 @@ export function riggedKaijuController(scene,gltf){
 
   function pose(titan,time,guide){
     const {attack}=titan;
-    const active=attack??titan.releasing?.attack;
-    const age=active?time-active.start:0;
     const release=attack?1:titan.releasing?1-smooth(0,titan.releasing.duration??.42,time-titan.releasing.at):0;
+    const active=attack??(release>0?titan.releasing.attack:null);
+    const age=active?time-active.start:0;
     const breath=active?.spec.kind==="breath";
     const breathReach=breath?smooth(active.spec.wind*.20,active.spec.wind*.95,age)*release:0;
     const attackPose=active?smooth(0,Math.min(.54,active.spec.wind),age)*release:0;
     const guard=titanGuardPose(titan,time);
     const walk=smooth(.04,.72,titan.walk);
-    const stepping=Math.max(walk,smooth(.14,1.45,Math.abs(titan.turnRate))*.58,titan.stepPhase>0?.54:0);
+    const stepping=Math.max(walk,smooth(.14,1.45,Math.abs(titan.turnRate))*.58,Math.sin(Math.PI*titan.stepPhase)*.54);
     const impactAge=time-(titan.impactAt??-Infinity);
     const impact=smooth(0,.10,impactAge)*(1-smooth(.13,.65,impactAge));
     const poseWeight=guide.motion?.weight??0;
@@ -230,6 +230,19 @@ export function riggedKaijuController(scene,gltf){
     actor.quaternion.multiply(turnaround);
     if(breath)actor.rotateX(.116*breathReach);
     actor.updateWorldMatrix(true,false);
+    // Lift the chest from the spine so the planted legs and tail keep their pose.
+    const standing=titan.dead<0&&!transforming(titan)?
+      1-Math.max(stepping,release,guard,impact):0;
+    if(standing>0){
+      const torso=wp(chest).sub(wp(hips));
+      const pitch=Math.atan2(torso.dot(vector(body.b.forward)),torso.dot(vector(body.b.up)));
+      const lift=.22*smooth(.42,.86,pitch)*standing;
+      const right=vector(body.b.right).normalize();
+      turn(belly,torso,torso.clone().applyAxisAngle(right,lift),1);
+      // Keep the gaze level as the upper spine straightens.
+      const gaze=wp(head).sub(wp(neck));
+      turn(neck,gaze,gaze.clone().applyAxisAngle(right,-lift*.65),1);
+    }
     const ankles=limbs.map((limb,i)=>{
       const foot=byPart.get("foot"+limb.id);
       const goal=vector(foot.p).addScaledVector(vector(foot.b.up),limb.ankleHeight-guideAnkles[i]);
@@ -242,14 +255,16 @@ export function riggedKaijuController(scene,gltf){
         const vertical=Math.sqrt(Math.max(0,reach*reach-offset.x*offset.x-offset.z*offset.z));
         return offset.y-vertical;
       };
-      // Share the load across the old and new support near a footfall.
-      const transfer=1-smooth(0,.27,titan.stepPhase);
+      // Transfer weight gradually at both ends of the step. A long stride
+      // must not pull the whole torso down to reach a trailing ankle.
+      const transfer=1-smooth(0,.32,titan.stepPhase)+smooth(.68,1,titan.stepPhase);
       const drop=Math.max(pelvisDrop(1-titan.swingFoot),pelvisDrop(titan.swingFoot)*transfer);
-      actor.position.y-=clamp(drop,0,26);
+      const pivot=active?.spec.kind==="tail"||active?.spec.kind==="dorsal";
+      actor.position.y-=mix(clamp(drop*.4,0,4),clamp(drop,0,26),pivot?attackPose:0);
       actor.updateWorldMatrix(true,false);
     }
     poseHeight=actor.position.y;
-    const legWeight=stepping>.03?1:.86+.14*Math.max(attackPose,guard);
+    const legWeight=.86+.14*Math.max(smooth(0,.24,stepping),attackPose,guard);
     for(let i=0;i<limbs.length;i++){
       const limb=limbs[i],id=limb.id,{goal,basis}=ankles[i];
       plant(limb,goal,basis,legWeight);
